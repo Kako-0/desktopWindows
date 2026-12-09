@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+
+# Modelos ONNX: baixados por scripts/fetch-models.ps1, nunca versionados
+models/
+*.onnx
+
+# Conjunto de calibração (imagens do usuário)
+calibration/

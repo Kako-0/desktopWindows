@@ -1,0 +1,73 @@
+using System.Collections.Immutable;
+using System.Text.Json.Serialization;
+
+namespace DepthClockWin.Core.Settings;
+
+/// <summary>Conteúdo de <c>settings.json</c> (spec 01). Imutável: alterações geram uma nova instância.</summary>
+public sealed record AppSettings
+{
+    public const int CurrentSchemaVersion = 1;
+    public const string DefaultPresetId = "ios-bold";
+
+    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
+
+    /// <summary>Monitor alvo; <c>null</c> = monitor principal.</summary>
+    public string? MonitorDevicePath { get; init; }
+
+    public string PresetId { get; init; } = DefaultPresetId;
+
+    public TextColorMode TextColor { get; init; } = TextColorMode.Auto;
+
+    public bool StartWithWindows { get; init; } = true;
+
+    /// <summary>Configuração por wallpaper, indexada pelo SHA-256 do arquivo de imagem.</summary>
+    public ImmutableDictionary<string, WallpaperSettings> Wallpapers { get; init; } =
+        ImmutableDictionary<string, WallpaperSettings>.Empty;
+
+    public static AppSettings Defaults { get; } = new();
+}
+
+public sealed record WallpaperSettings
+{
+    /// <summary>Canto superior esquerdo da caixa do relógio, relativo ao monitor (0..1).</summary>
+    public double X { get; init; }
+
+    /// <inheritdoc cref="X"/>
+    public double Y { get; init; }
+
+    public double Scale { get; init; } = 1.0;
+
+    public PositionSource Source { get; init; } = PositionSource.Suggested;
+
+    public bool DepthNoticeShown { get; init; }
+
+    internal bool IsValid() =>
+        double.IsFinite(X) && X is >= 0 and <= 1 &&
+        double.IsFinite(Y) && Y is >= 0 and <= 1 &&
+        double.IsFinite(Scale) && Scale > 0 &&
+        Enum.IsDefined(Source);
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<TextColorMode>))]
+public enum TextColorMode
+{
+    [JsonStringEnumMemberName("auto")] Auto,
+    [JsonStringEnumMemberName("light")] Light,
+    [JsonStringEnumMemberName("dark")] Dark,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<PositionSource>))]
+public enum PositionSource
+{
+    [JsonStringEnumMemberName("suggested")] Suggested,
+    [JsonStringEnumMemberName("user")] User,
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+    AllowTrailingCommas = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(AppSettings))]
+internal sealed partial class SettingsJsonContext : JsonSerializerContext;

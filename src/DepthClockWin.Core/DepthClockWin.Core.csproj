@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Lógica pura, sem Win32/ONNX: compila e testa em qualquer SO. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>DepthClockWin.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DepthClockWin.Core.Tests" />
+  </ItemGroup>
+</Project>
