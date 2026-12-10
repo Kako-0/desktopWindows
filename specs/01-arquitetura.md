@@ -8,9 +8,9 @@
 | Overlay do relógio | Janela Win32 crua + Direct2D/DirectWrite (via Vortice.Windows) + `UpdateLayeredWindow` | Validado no spike. WinUI 3 não é usado no overlay. |
 | Janela de configurações | WinUI 3 (Windows App SDK, unpackaged, self-contained) | Sem transparência nem reparent. |
 | Bandeja | `Shell_NotifyIcon` (Win32) | Na thread do overlay. |
-| Notificações | `AppNotificationManager` (Windows App SDK) | Toast do desligamento automático. |
+| Notificações | `Shell_NotifyIcon` com `NIF_INFO` (balão da bandeja) | Toast do desligamento automático; no Windows 11 vira notificação. `AppNotificationManager` quando a UI WinUI 3 existir. |
 | Inferência | ONNX Runtime, execution provider CPU | Sessões criadas sob demanda e descartadas depois. |
-| Modelos | Depth Anything V2 Small + um modelo de recorte de sujeito (RMBG-1.4 ou BiRefNet-lite, decidido na Fase 2) | Ver [03](03-fase2-profundidade.md). |
+| Modelos | Depth Anything V2 Small + RMBG-1.4 (recorte de sujeito; escolhido na Fase 2) | Ver [03](03-fase2-profundidade.md#calibração). |
 | Wallpaper | `IDesktopWallpaper` (COM) | Caminho e modo de ajuste por monitor. |
 
 ## Componentes
@@ -120,13 +120,12 @@ DepthClockWin/
 │   │   ├── Overlay/                   # ClockOverlayWindow, ClockRenderer, MinuteTicker, FullscreenDetector
 │   │   ├── Editor/                    # EditorWindow
 │   │   ├── Tray/                      # TrayIcon
-│   │   ├── Depth/                     # DepthPipeline, OnnxModels, MaskCache
+│   │   ├── Depth/                     # DepthCoordinator, DepthPipeline, OnnxModels, WallpaperSource/Image, Calibration
 │   │   ├── Settings/                  # SettingsStore, SettingsWindow (WinUI 3)
 │   │   └── app.manifest               # Win8+ supportedOS, PerMonitorV2
 │   └── DepthClockWin.Core/            # lógica pura, sem Win32/ONNX: testável
-│       ├── FillMapping.cs
-│       ├── MaskConfidence.cs
-│       ├── DepthDecision.cs           # escolha do vencedor + regras de desligamento
+│       ├── Depth/                     # FillMapping, MaskConfidence (Otsu, Cs, Cd), DepthDecision (vencedor +
+│       │                              # regras de desligamento), DepthAnalysis, MaskOps, MaskCache, GrayPng
 │       ├── PositionScoring.cs
 │       ├── ClockLayout.cs             # caixas da hora/data por preset e escala
 │       └── SettingsModel.cs

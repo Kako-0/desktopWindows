@@ -23,6 +23,7 @@ public sealed class AppPaths
     public string SettingsFile => Path.Combine(DataRoot, "settings.json");
     public string CacheDirectory => Path.Combine(DataRoot, "cache");
     public string LogsDirectory => Path.Combine(DataRoot, "logs");
+    public string DiagnosticsDirectory => Path.Combine(DataRoot, "diagnostics");
     public string ModelsDirectory => Path.Combine(AppDirectory, "models");
 
     public string CacheEntryDirectory(string wallpaperHash) => Path.Combine(CacheDirectory, wallpaperHash);

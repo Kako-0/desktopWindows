@@ -189,6 +189,9 @@ internal static partial class Win32
     public const uint NIF_ICON = 0x2;
     public const uint NIF_TIP = 0x4;
     public const uint NIF_SHOWTIP = 0x80;
+    public const uint NIF_INFO = 0x10;
+    public const uint NIIF_INFO = 0x1;
+    public const int SPI_SETDESKWALLPAPER = 0x0014;
     public const uint NOTIFYICON_VERSION_4 = 4;
 
     // Menus

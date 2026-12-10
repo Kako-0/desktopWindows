@@ -22,6 +22,6 @@
 
   <!-- Modelos baixados por scripts/fetch-models.ps1 (fora do git) vão para models\ na saída. -->
   <ItemGroup>
-    <None Include="..\..\models\*.onnx" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\models\depth_anything_v2_small.onnx;..\..\models\subject_segmentation.onnx" Link="models\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

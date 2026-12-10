@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -5,6 +6,7 @@ using DepthClockWin.App;
 using DepthClockWin.Core.Clock;
 using DepthClockWin.Core.Desktop;
 using DepthClockWin.Core.Logging;
+using DepthClockWin.Depth;
 using DepthClockWin.Native;
 using DepthClockWin.Tray;
 
@@ -22,10 +24,15 @@ internal sealed class DesktopClock : IDisposable
     private const nuint TimerMinute = 1;
     private const nuint TimerAnchorRetry = 2;
     private const nuint TimerStalePoll = 3;
+    private const nuint TimerWallpaperRecheck = 4;
     private const uint StalePollMs = 2000;
+
+    // O Explorer avisa da troca de wallpaper antes de terminar de aplicá-la; confere de novo depois.
+    private const uint WallpaperRecheckMs = 3000;
 
     private const uint WmAppFrame = Win32.WM_APP + 1;
     private const uint WmAppReanchor = Win32.WM_APP + 2;
+    private const uint WmAppNotice = Win32.WM_APP + 3;
 
     private static readonly TimeSpan RenderBudget = TimeSpan.FromMilliseconds(16); // NF-05
     private static DesktopClock? s_instance;
@@ -33,9 +40,11 @@ internal sealed class DesktopClock : IDisposable
     private readonly AppController _controller;
     private readonly ILog _log;
     private readonly bool _probe;
+    private readonly string? _dumpLayersDirectory;
     private readonly DesktopAnchor _anchor = new();
     private readonly AnchorRetryPolicy _retry = new();
     private readonly FullscreenDetector _detector = new();
+    private readonly ConcurrentQueue<(string Title, string Text)> _notices = new();
 
     private MessageWindow? _host;
     private ClockOverlayWindow? _overlay;
@@ -53,9 +62,12 @@ internal sealed class DesktopClock : IDisposable
     private bool _retryLogged;
     private bool _firstFramePresented;
     private PixelRect? _placed;
+    private Cutout? _lastCutout;
 
-    public DesktopClock(AppController controller, ILog log, bool probe)
+    /// <param name="dumpLayersDirectory"><c>--dump-layers</c>: pasta onde salvar as camadas a cada recorte novo.</param>
+    public DesktopClock(AppController controller, ILog log, bool probe, string? dumpLayersDirectory = null)
     {
+        _dumpLayersDirectory = dumpLayersDirectory;
         _controller = controller;
         _log = log;
         _probe = probe;
@@ -86,6 +98,11 @@ internal sealed class DesktopClock : IDisposable
 
         _renderer = new ClockRenderer();
         _controller.FrameChanged += _ => PostToHost(WmAppFrame);
+        _controller.NotificationRequested += (title, text) =>
+        {
+            _notices.Enqueue((title, text));
+            PostToHost(WmAppNotice);
+        };
 
         BeginAnchoring("inicialização");
         ScheduleMinute();
@@ -113,6 +130,7 @@ internal sealed class DesktopClock : IDisposable
             _log.Info(Component, "Explorer reiniciou (TaskbarCreated)");
             _tray?.Add();
             BeginAnchoring("Explorer reiniciou");
+            _controller.RefreshWallpaper("Explorer reiniciou");
             return 0;
         }
 
@@ -123,11 +141,28 @@ internal sealed class DesktopClock : IDisposable
                 return 0;
 
             case WmAppFrame:
+                _tray?.SetDetail(_controller.Frame.Depth.TrayText); // F2-42
                 Redraw("estado novo");
+                return 0;
+
+            case WmAppNotice:
+                while (_notices.TryDequeue(out var notice))
+                {
+                    if (_tray?.ShowNotification(notice.Title, notice.Text) != true)
+                    {
+                        _log.Warn(Component, "não foi possível mostrar o aviso na bandeja");
+                    }
+                }
+
                 return 0;
 
             case WmAppReanchor:
                 BeginAnchoring("janela do relógio destruída");
+                return 0;
+
+            case Win32.WM_SETTINGCHANGE when wParam == Win32.SPI_SETDESKWALLPAPER: // F2-02
+                _controller.RefreshWallpaper("wallpaper mudou");
+                Win32.SetTimer(_host!.Handle, TimerWallpaperRecheck, WallpaperRecheckMs, 0);
                 return 0;
 
             case Win32.WM_TIMECHANGE:
@@ -141,6 +176,7 @@ internal sealed class DesktopClock : IDisposable
             case Win32.WM_DPICHANGED:
                 _log.Info(Component, $"monitores mudaram (msg 0x{msg:X})");
                 CheckAnchor();
+                _controller.RefreshWallpaper("monitores mudaram");
                 Redraw("monitores mudaram");
                 return 0;
 
@@ -169,6 +205,11 @@ internal sealed class DesktopClock : IDisposable
                 ScheduleMinute();
                 CheckAnchor();
                 Redraw("minuto");
+                _controller.RefreshWallpaper("verificação periódica"); // F2-02: reserva, a cada 60 s
+                break;
+            case TimerWallpaperRecheck:
+                Win32.KillTimer(_host!.Handle, TimerWallpaperRecheck);
+                _controller.RefreshWallpaper("wallpaper mudou (confirmação)");
                 break;
             case TimerAnchorRetry:
                 TryAnchorOnce();
@@ -189,6 +230,7 @@ internal sealed class DesktopClock : IDisposable
                 TimeZoneInfo.ClearCachedData();
                 ScheduleMinute();
                 CheckAnchor();
+                _controller.RefreshWallpaper("volta da suspensão");
                 Redraw("volta da suspensão");
                 break;
 
@@ -430,12 +472,13 @@ internal sealed class DesktopClock : IDisposable
                 _placed = rect;
             }
 
+            var cutout = CurrentCutout(rect, monitor);
             var watch = Stopwatch.StartNew();
             var now = DateTime.Now;
-            if (!_renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe))
+            if (!_renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe, cutout))
             {
                 _log.Warn(Component, "Direct2D pediu para recriar o alvo; redesenhando");
-                _renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe);
+                _renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe, cutout);
             }
 
             if (!overlay.Present(_renderer.SurfaceDc, layout.Width, layout.Height, out var error))
@@ -461,7 +504,15 @@ internal sealed class DesktopClock : IDisposable
                 return;
             }
 
-            if (watch.Elapsed > RenderBudget)
+            // NF-05 vale para o redesenho com o recorte em cache; o quadro que cria o bitmap do recorte fica de fora.
+            var cutoutChanged = !ReferenceEquals(cutout, _lastCutout);
+            _lastCutout = cutout;
+            if (cutoutChanged && cutout is not null && _dumpLayersDirectory is not null)
+            {
+                DumpLayers(layout, now, cutout);
+            }
+
+            if (watch.Elapsed > RenderBudget && !cutoutChanged)
             {
                 _log.Warn(Component, $"redesenho levou {watch.Elapsed.TotalMilliseconds:F1} ms ({reason})");
             }
@@ -470,6 +521,63 @@ internal sealed class DesktopClock : IDisposable
         {
             _log.Error(Component, $"erro ao redesenhar ({reason})", ex);
         }
+    }
+
+    /// <summary>
+    /// F2-51: o recorte pronto serve se foi feito para este wallpaper, monitor e caixa; senão, pede um novo
+    /// (em background) e desenha sem recorte até ele chegar.
+    /// </summary>
+    private Cutout? CurrentCutout(PixelRect rect, MonitorInfo monitor)
+    {
+        var frame = _controller.Frame;
+        if (frame.Depth is not { Status: DepthStatus.Active, Hash: { } hash, Fill: { } fill })
+        {
+            return null;
+        }
+
+        var key = new CutoutKey(hash, monitor.Rect.Width, monitor.Rect.Height,
+            new PixelRect(rect.X - monitor.Rect.X, rect.Y - monitor.Rect.Y, rect.Width, rect.Height));
+        if (frame.Cutout?.Key == key)
+        {
+            return frame.Cutout;
+        }
+
+        if (fill.MonitorWidth == key.MonitorWidth && fill.MonitorHeight == key.MonitorHeight)
+        {
+            _controller.RequestCutout(key);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// <c>--dump-layers</c>: redesenha cada camada em separado e grava PNGs em background. Ao final o
+    /// quadro completo fica de novo na superfície (o que já está na tela não muda).
+    /// </summary>
+    private void DumpLayers(ClockLayout layout, DateTime now, Cutout cutout)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        _renderer!.Render(layout, now, culture, false, cutout, ClockLayers.Time);
+        var time = _renderer.CopySurface();
+        _renderer.Render(layout, now, culture, false, cutout, ClockLayers.Time | ClockLayers.Date);
+        var noCutout = _renderer.CopySurface();
+        _renderer.Render(layout, now, culture, false, cutout, ClockLayers.All);
+        var final = _renderer.CopySurface();
+
+        var folder = Path.Combine(_dumpLayersDirectory!, $"layers-{now:yyyyMMdd-HHmmss}");
+        var log = _log;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                LayerDump.Write(folder, layout, cutout, time, noCutout, final);
+                log.Info(Component, $"camadas salvas em {folder}");
+            }
+            catch (Exception ex)
+            {
+                log.Error(Component, "não foi possível salvar as camadas", ex);
+            }
+        });
     }
 
     // Estados como QUNS_BUSY não avisam quando acabam: enquanto o quadro estiver desatualizado, consulta
@@ -542,6 +650,7 @@ internal sealed class DesktopClock : IDisposable
             Win32.KillTimer(host.Handle, TimerMinute);
             Win32.KillTimer(host.Handle, TimerAnchorRetry);
             Win32.KillTimer(host.Handle, TimerStalePoll);
+            Win32.KillTimer(host.Handle, TimerWallpaperRecheck);
             if (_sessionNotification)
             {
                 Win32.WTSUnRegisterSessionNotification(host.Handle);

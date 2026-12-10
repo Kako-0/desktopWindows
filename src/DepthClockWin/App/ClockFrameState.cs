@@ -1,11 +1,11 @@
 using DepthClockWin.Core.Settings;
+using DepthClockWin.Depth;
 
 namespace DepthClockWin.App;
 
 /// <summary>
 /// Tudo o que o overlay precisa para desenhar um quadro. Imutável e trocado por referência
 /// (spec 01, "Regras de thread"): o <see cref="AppController"/> publica, o overlay só lê.
-/// Campos de profundidade (recorte/máscara) entram na Fase 2.
 /// </summary>
 public sealed record ClockFrameState
 {
@@ -30,6 +30,12 @@ public sealed record ClockFrameState
     /// <summary><c>false</c>: sem posição salva para o wallpaper; o overlay usa a posição padrão.</summary>
     public bool HasSavedPosition { get; init; }
 
+    /// <summary>Estado do efeito de profundidade (Fase 2).</summary>
+    public DepthState Depth { get; init; } = DepthState.Initial;
+
+    /// <summary>Último recorte pronto; o overlay só o usa se a chave bater com a posição atual (F2-51).</summary>
+    public Cutout? Cutout { get; init; }
+
     public static ClockFrameState From(AppSettings settings, string? wallpaperHash)
     {
         var state = new ClockFrameState
@@ -40,8 +46,8 @@ public sealed record ClockFrameState
             TextColor = settings.TextColor,
         };
 
-        return wallpaperHash is not null && settings.Wallpapers.TryGetValue(wallpaperHash, out var saved)
-            ? state with { X = saved.X, Y = saved.Y, Scale = saved.Scale, HasSavedPosition = true }
+        return wallpaperHash is not null && settings.Wallpapers.TryGetValue(wallpaperHash, out var saved) && saved.HasPosition
+            ? state with { X = saved.X!.Value, Y = saved.Y!.Value, Scale = saved.Scale, HasSavedPosition = true }
             : state;
     }
 }

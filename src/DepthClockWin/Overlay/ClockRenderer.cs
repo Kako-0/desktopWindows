@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using DepthClockWin.Core.Clock;
+using DepthClockWin.Depth;
 using DepthClockWin.Native;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
@@ -16,6 +17,16 @@ namespace DepthClockWin.Overlay;
 /// (render target a 96 DPI); a conversão de DIPs vem do <see cref="ClockLayout"/>.
 /// Só é usado na thread do overlay.
 /// </summary>
+/// <summary>Camadas da caixa do relógio (F2-50). O diagnóstico desenha cada uma em separado.</summary>
+[Flags]
+internal enum ClockLayers
+{
+    Time = 1,
+    Cutout = 2,
+    Date = 4,
+    All = Time | Cutout | Date,
+}
+
 internal sealed class ClockRenderer : IDisposable
 {
     private const int D2DERR_RECREATE_TARGET = unchecked((int)0x8899000C);
@@ -30,6 +41,8 @@ internal sealed class ClockRenderer : IDisposable
     private ID2D1SolidColorBrush? _textBrush;
     private ID2D1SolidColorBrush? _shadowBrush;
     private ID2D1SolidColorBrush? _probeBrush;
+    private ID2D1Bitmap? _cutoutBitmap;
+    private Cutout? _cutoutFor;
 
     private ClockLayout? _formatsFor;
     private string? _formatsLocale;
@@ -38,6 +51,7 @@ internal sealed class ClockRenderer : IDisposable
 
     private nint _memDc;
     private nint _bitmap;
+    private nint _bits;
     private nint _oldBitmap;
     private int _width;
     private int _height;
@@ -51,8 +65,11 @@ internal sealed class ClockRenderer : IDisposable
     /// <summary>DC com o último quadro desenhado (válido até o próximo <see cref="Render"/>).</summary>
     public nint SurfaceDc => _memDc;
 
-    /// <summary>Desenha hora e data. Retorna <c>false</c> se o Direct2D pediu para recriar o alvo.</summary>
-    public bool Render(ClockLayout layout, DateTime now, CultureInfo culture, bool probe)
+    /// <summary>
+    /// Desenha, nesta ordem (F2-50): hora → recorte do primeiro plano → data. O recorte, quando há,
+    /// cobre a caixa do relógio inteira. Retorna <c>false</c> se o Direct2D pediu para recriar o alvo.
+    /// </summary>
+    public bool Render(ClockLayout layout, DateTime now, CultureInfo culture, bool probe, Cutout? cutout = null, ClockLayers layers = ClockLayers.All)
     {
         EnsureSurface(layout.Width, layout.Height);
         EnsureTarget();
@@ -63,13 +80,26 @@ internal sealed class ClockRenderer : IDisposable
         target.BeginDraw();
         target.Clear(new Color4(0f, 0f, 0f, 0f));
 
+        if (layers.HasFlag(ClockLayers.Time))
+        {
+            DrawLine(ClockText.FormatTime(now), _timeFormat!, layout.TimeBox, layout.PixelsPerDip, shadowAlpha: 0.10f);
+        }
+
+        if (layers.HasFlag(ClockLayers.Cutout) && cutout is not null && cutout.Width == layout.Width && cutout.Height == layout.Height)
+        {
+            target.DrawBitmap(EnsureCutoutBitmap(cutout), 1f, Vortice.Direct2D1.BitmapInterpolationMode.NearestNeighbor);
+        }
+
+        // Faixa do probe depois do recorte: os testes de integração amostram essa cor.
         if (probe)
         {
             target.FillRectangle(new Vortice.Mathematics.Rect(0, 0, layout.Width, ProbeBandHeight), _probeBrush!);
         }
 
-        DrawLine(ClockText.FormatTime(now), _timeFormat!, layout.TimeBox, layout.PixelsPerDip, shadowAlpha: 0.10f);
-        DrawLine(ClockText.FormatLongDate(now, culture), _dateFormat!, layout.DateBox, layout.PixelsPerDip, shadowAlpha: 0.16f);
+        if (layers.HasFlag(ClockLayers.Date))
+        {
+            DrawLine(ClockText.FormatLongDate(now, culture), _dateFormat!, layout.DateBox, layout.PixelsPerDip, shadowAlpha: 0.16f);
+        }
 
         var result = target.EndDraw();
         if (result.Code == D2DERR_RECREATE_TARGET)
@@ -104,6 +134,33 @@ internal sealed class ClockRenderer : IDisposable
         _target.DrawTextLayout(origin, layout, _textBrush!, DrawTextOptions.None);
     }
 
+    /// <summary>Cópia do último quadro (BGRA pré-multiplicado, linha a linha). Só para diagnóstico.</summary>
+    public byte[] CopySurface()
+    {
+        var pixels = new byte[_width * _height * 4];
+        System.Runtime.InteropServices.Marshal.Copy(_bits, pixels, 0, pixels.Length);
+        return pixels;
+    }
+
+    // O bitmap do recorte só é recriado quando o recorte muda (F2-51); a cada minuto é reaproveitado.
+    private unsafe ID2D1Bitmap EnsureCutoutBitmap(Cutout cutout)
+    {
+        if (_cutoutBitmap is not null && ReferenceEquals(_cutoutFor, cutout))
+        {
+            return _cutoutBitmap;
+        }
+
+        _cutoutBitmap?.Dispose();
+        var properties = new BitmapProperties(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96f, 96f);
+        fixed (byte* pixels = cutout.Pixels)
+        {
+            _cutoutBitmap = _target!.CreateBitmap(new Vortice.Mathematics.SizeI(cutout.Width, cutout.Height), (nint)pixels, (uint)(cutout.Width * 4), properties);
+        }
+
+        _cutoutFor = cutout;
+        return _cutoutBitmap;
+    }
+
     private void EnsureSurface(int width, int height)
     {
         if (_memDc != 0 && width == _width && height == _height)
@@ -121,7 +178,7 @@ internal sealed class ClockRenderer : IDisposable
             BiPlanes = 1,
             BiBitCount = 32,
         };
-        _bitmap = Win32.CreateDIBSection(_memDc, header, 0, out _, 0, 0);
+        _bitmap = Win32.CreateDIBSection(_memDc, header, 0, out _bits, 0, 0);
         if (_bitmap == 0)
         {
             ReleaseSurface();
@@ -181,6 +238,9 @@ internal sealed class ClockRenderer : IDisposable
 
     private void ReleaseTarget()
     {
+        _cutoutBitmap?.Dispose();
+        _cutoutBitmap = null;
+        _cutoutFor = null;
         _textBrush?.Dispose();
         _shadowBrush?.Dispose();
         _probeBrush?.Dispose();
@@ -206,7 +266,7 @@ internal sealed class ClockRenderer : IDisposable
             Win32.DeleteObject(_bitmap);
         }
 
-        _memDc = _bitmap = _oldBitmap = 0;
+        _memDc = _bitmap = _oldBitmap = _bits = 0;
         _width = _height = 0;
     }
 

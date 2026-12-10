@@ -19,6 +19,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly nint _host;
     private readonly Func<IReadOnlyList<TrayMenuItem?>> _buildMenu;
     private string _status = "";
+    private string? _detail;
     private bool _added;
 
     public TrayIcon(nint host, Func<IReadOnlyList<TrayMenuItem?>> buildMenu)
@@ -29,7 +30,14 @@ internal sealed class TrayIcon : IDisposable
 
     public Func<IReadOnlyList<TrayMenuItem?>> BuildMenu => _buildMenu;
 
-    public string Tooltip => string.IsNullOrEmpty(_status) ? Title : $"{Title} — {_status}";
+    public string Tooltip
+    {
+        get
+        {
+            var text = string.IsNullOrEmpty(_status) ? Title : $"{Title} — {_status}";
+            return string.IsNullOrEmpty(_detail) ? text : $"{text}\n{_detail}";
+        }
+    }
 
     /// <summary>Adiciona o ícone (ou readiciona depois de o Explorer reiniciar).</summary>
     public bool Add()
@@ -58,6 +66,39 @@ internal sealed class TrayIcon : IDisposable
         {
             Win32.Shell_NotifyIcon(Win32.NIM_MODIFY, NewData(Win32.NIF_TIP | Win32.NIF_SHOWTIP));
         }
+    }
+
+    /// <summary>Segunda linha do tooltip (estado da profundidade, F2-42); <c>null</c> remove.</summary>
+    public void SetDetail(string? detail)
+    {
+        if (detail == _detail)
+        {
+            return;
+        }
+
+        _detail = detail;
+        if (_added)
+        {
+            Win32.Shell_NotifyIcon(Win32.NIM_MODIFY, NewData(Win32.NIF_TIP | Win32.NIF_SHOWTIP));
+        }
+    }
+
+    /// <summary>
+    /// F2-41: aviso do Windows a partir do ícone da bandeja. No Windows 11 aparece como notificação
+    /// (toast) e fica na Central de Notificações.
+    /// </summary>
+    public unsafe bool ShowNotification(string title, string text)
+    {
+        if (!_added)
+        {
+            return false;
+        }
+
+        var data = NewData(Win32.NIF_INFO);
+        data.DwInfoFlags = Win32.NIIF_INFO;
+        Win32.CopyTo(text, data.SzInfo, 256);
+        Win32.CopyTo(title, data.SzInfoTitle, 64);
+        return Win32.Shell_NotifyIcon(Win32.NIM_MODIFY, data);
     }
 
     /// <summary>Trata o callback da bandeja. Retorna <c>true</c> se a mensagem era dela.</summary>

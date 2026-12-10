@@ -25,7 +25,7 @@ Widget de desktop 100% nativo para Windows com relógio dinâmico inspirado no *
 | **Overlay do Relógio** | Janela Win32 crua + Direct2D (`UpdateLayeredWindow`) | Transparência por pixel e ancoragem no `SHELLDLL_DefView` validadas no spike; WinUI 3 é frágil nesses dois pontos. |
 | **Janela de Configurações** | WinUI 3 | Usado só na UI de configurações/tray, onde não há transparência nem reparent. |
 | **Segmentação / Depth** | ONNX Runtime (CPU) | Inferência só roda quando o wallpaper muda; CPU basta. DirectML fica para depois. |
-| **Modelos** | Depth Anything V2 Small + RMBG/BiRefNet (`.onnx`) | Pipeline híbrido: profundidade cobre paisagens, recorte de sujeito cobre anime/objetos. |
+| **Modelos** | Depth Anything V2 Small + RMBG-1.4 (`.onnx`) | Pipeline híbrido: profundidade cobre paisagens, recorte de sujeito cobre anime/objetos. RMBG-1.4 venceu o BiRefNet-lite na Fase 2 (≈6× mais rápido em CPU, máscaras mais limpas). |
 | **Integração Desktop** | Win32 (`Progman` / `SHELLDLL_DefView`) | Janela filha do `DefView`, acima da lista de ícones e click-through (ver seção 5). |
 
 ---

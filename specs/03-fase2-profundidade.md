@@ -8,6 +8,7 @@
 
 * **F2-01** DEVE obter o caminho do wallpaper e o modo de ajuste do **monitor alvo** via `IDesktopWallpaper::GetWallpaper(monitorId)` e `GetPosition()`.
 * **F2-02** DEVE detectar troca de wallpaper por `WM_SETTINGCHANGE` com `SPI_SETDESKWALLPAPER`, e também conferir a cada 60 s (data de modificação + tamanho do arquivo) como reserva.
+  * O Explorer avisa antes de terminar de aplicar o wallpaper; o app confere de novo 3 s depois do aviso. Também confere ao voltar de suspensão, ao reiniciar o Explorer e quando os monitores mudam.
 * **F2-03** DEVE calcular o SHA-256 do **conteúdo** do arquivo (o caminho pode continuar o mesmo com outra imagem).
 * **F2-04** Se o modo de ajuste não for **Preencher**, DEVE desligar o efeito (motivo `fit-mode-unsupported`) e seguir para F2-40.
 * **F2-05** Se a imagem não puder ser lida (arquivo ausente, formato não suportado), DEVE desligar o efeito com o motivo `wallpaper-unreadable`, sem aviso toast, só no log e no tooltip.
@@ -39,10 +40,13 @@
   * `compacidade` = área do maior componente conexo (alfa > 0.5) ÷ área total do primeiro plano.
 * **F2-33** **Confiança da profundidade** `Cd = separação × nitidez`:
   * `separação` = variância entre classes de Otsu ÷ variância total do mapa;
-  * `nitidez` = gradiente médio do mapa de profundidade sobre a borda do limiar ÷ gradiente médio da imagem inteira, limitado a [0, 1].
+  * `nitidez` = `clamp(1 − W / B, 0, 1)`, onde `B` = gradiente médio do mapa de profundidade nos pixels da borda do limiar e `W` = gradiente médio do mapa inteiro.
+  * Revisto na implementação (2026-12-10): a razão `B / W` da versão anterior é ≥ 1 em quase toda imagem e ficava sempre presa em 1. A forma nova vale 0 quando a borda não é mais íngreme que a média e se aproxima de 1 quando o gradiente se concentra na borda.
 * **F2-34** A máscara vencedora DEVE ser a de maior confiança. Os dois valores, o vencedor e o tempo de cada modelo DEVEM ir para o `meta.json` e o log.
 * **F2-35** As sessões ONNX DEVEM ser criadas só quando há cache miss e descartadas ao terminar (memória volta ao repouso).
 * **F2-36** Se a inferência falhar (exceção, modelo ausente), DEVE desligar o efeito com o motivo `inference-failed`.
+  * `inference-failed` **não** vai para o cache: um modelo ausente pode ser instalado depois. As demais decisões que dependem só da imagem (`low-confidence`) vão.
+  * As regras de cobertura dependem do monitor e são reavaliadas a partir da máscara em cache (não são gravadas).
 
 ### Desligamento automático
 
@@ -59,6 +63,8 @@
 
   A regra `no-readable-position` só pode ser avaliada quando o `PositionAdvisor` existe (Fase 4). Antes disso, ela é ignorada.
 * **F2-41** Ao desligar (exceto `wallpaper-unreadable`), DEVE mostrar **um** toast por wallpaper (`depthNoticeShown`), com o motivo em português claro. Exemplo: "Profundidade desativada neste wallpaper: o recorte do primeiro plano não ficou confiável."
+  * Implementado com o balão do ícone da bandeja (`Shell_NotifyIcon` + `NIF_INFO`), que no Windows 11 aparece como notificação e fica na Central de Notificações. Evita trazer o Windows App SDK só para isso; o `AppNotificationManager` pode substituí-lo quando a janela de configurações (WinUI 3) existir.
+  * Uma entrada em `wallpapers` pode existir só para guardar `depthNoticeShown`; nesse caso `x`/`y` ficam ausentes e o relógio usa a posição padrão.
 * **F2-42** Enquanto o efeito estiver desligado, o tooltip da bandeja DEVE dizer "Profundidade desativada neste wallpaper (<motivo>)".
 
 ### Composição
@@ -76,6 +82,22 @@
 * Para cada imagem, registrar `Cs`, `Cd`, vencedor, cobertura e um veredito manual ("efeito bom" / "efeito ruim").
 * Ajustar `Cmin`, os limites de cobertura e o feather até que as imagens "ruins" sejam desligadas e as "boas" não.
 * **Escolha do modelo de sujeito:** comparar RMBG-1.4 e BiRefNet-lite nesse conjunto (qualidade de borda em cabelo/anime, tempo em CPU, tamanho). Registrar a decisão aqui.
+* **Ferramenta:** `DepthClockWin.exe --calibrate <pasta>` roda o pipeline em cada imagem da pasta e grava em `<pasta>\calibration\` as máscaras de cada modelo (`*.subject.png`, `*.depth.png`, `*.mask.png`) e um `calibration.md` com `Cs`, `Cd`, vencedor, cobertura, resultado e tempos. A coluna "Veredito" fica para preencher à mão.
+
+* **Conferência na tela:** `DepthClockWin.exe --dump-layers` salva, a cada recorte novo, as camadas da caixa do relógio em `%LOCALAPPDATA%\DepthClockWin\diagnostics\layers-<data>\`: wallpaper da região, hora, máscara, recorte, janela do relógio, o resultado sobre o wallpaper (como aparece no desktop) e a mesma cena sem o recorte. Serve para conferir o alinhamento (F2-12) e a ordem das camadas (F2-50) sem depender do desktop visível. Não captura a tela (NF-21): tudo vem do arquivo do wallpaper e do que o app desenha.
+
+### Rodada preliminar (2026-12-10)
+
+Feita com 9 wallpapers que vêm com o Windows (`C:\Windows\Web\Wallpaper`), não com o conjunto do usuário; serve para escolher o modelo, **não** para calibrar os limiares. Notebook de teste, CPU, monitor 1920×1080.
+
+| Modelo de sujeito | Tempo do modelo | Tempo total por imagem | Observação |
+| :--- | ---: | ---: | :--- |
+| BiRefNet-lite (214 MB) | ~9,2 s | ~11,3 s (24 s numa imagem de 8000×4500) | Alfa manchado em formas abstratas (`img20`), `Cs` baixo em 3 de 9 imagens, perde para a profundidade nelas. |
+| RMBG-1.4 (168 MB) | ~1,6 s | ~3,3 s (4,5 s na de 8000×4500) | Máscaras limpas e decididas (`Cs` 0,76–1,0); borda boa nas formas abstratas. |
+
+**Decisão:** RMBG-1.4 é o `subject_segmentation.onnx` padrão (`scripts/fetch-models.ps1 -Subject rmbg`). Cabe com folga no NF-02 e deixa margem para wallpapers 4K. Licença do RMBG-1.4: uso não comercial (ok para uso pessoal, que é o escopo da v1). A comparação de borda em cabelo/anime fica para a calibração com os wallpapers do usuário; trocar de modelo é só rodar o script com `-Subject birefnet` (o tamanho do arquivo entra na versão do pipeline e invalida o cache).
+
+Pendente: calibrar `Cmin`, cobertura e feather com 5 a 10 wallpapers reais do usuário e registrar a tabela aqui.
 
 ## Critérios de aceite
 

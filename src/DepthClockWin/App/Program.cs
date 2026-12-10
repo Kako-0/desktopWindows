@@ -1,6 +1,8 @@
 using DepthClockWin.Core;
+using DepthClockWin.Core.Depth;
 using DepthClockWin.Core.Logging;
 using DepthClockWin.Core.Settings;
+using DepthClockWin.Depth;
 using DepthClockWin.Native;
 using DepthClockWin.Overlay;
 
@@ -15,13 +17,26 @@ internal static class Program
     /// Opções de linha de comando:
     /// <c>--probe</c> desenha uma faixa magenta sólida no topo do relógio, para os testes de integração
     /// amostrarem um pixel de cor conhecida (diagnóstico; não usar no dia a dia).
+    /// <c>--dump-layers</c> salva as camadas da caixa do relógio (wallpaper, hora, recorte, máscara,
+    /// resultado) em <c>%LOCALAPPDATA%\DepthClockWin\diagnostics\</c> a cada recorte novo (diagnóstico).
+    /// <c>--calibrate &lt;pasta&gt;</c> roda o pipeline de profundidade em cada imagem da pasta, grava as
+    /// máscaras e um relatório em <c>&lt;pasta&gt;\calibration\</c> e sai (ver spec 03, "Calibração").
     /// </summary>
     [STAThread]
     private static int Main(string[] args)
     {
         var probe = args.Contains("--probe", StringComparer.OrdinalIgnoreCase);
+        var dumpLayers = args.Contains("--dump-layers", StringComparer.OrdinalIgnoreCase);
         var paths = AppPaths.Default();
         using var log = new FileLog(paths.LogsDirectory);
+
+        var calibrate = Array.FindIndex(args, a => a.Equals("--calibrate", StringComparison.OrdinalIgnoreCase));
+        if (calibrate >= 0)
+        {
+            return calibrate + 1 < args.Length
+                ? Calibration.Run(args[calibrate + 1], new DepthPipeline(paths, DepthThresholds.Default), log)
+                : 2;
+        }
 
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutex, out var createdNew);
         if (!createdNew)
@@ -35,13 +50,23 @@ internal static class Program
         NativeWindow.UnhandledException = (window, msg, ex) =>
             log.Error("Overlay", $"exceção no WndProc de {window.GetType().Name} (msg 0x{msg:X})", ex);
 
-        log.Info("App", $"DepthClockWin iniciando; Windows {Environment.OSVersion.Version}; dados em {paths.DataRoot}{(probe ? "; modo probe" : "")}");
+        log.Info("App", $"DepthClockWin iniciando; Windows {Environment.OSVersion.Version}; dados em {paths.DataRoot}{(probe ? "; modo probe" : "")}{(dumpLayers ? "; salvando camadas" : "")}");
 
         var settings = new SettingsStore(paths.SettingsFile, log);
-        var controller = new AppController(settings, log);
+        var pipeline = new DepthPipeline(paths, DepthThresholds.Default);
+        if (!pipeline.ModelsPresent)
+        {
+            log.Warn("Depth", $"modelos ausentes em {paths.ModelsDirectory}; o efeito de profundidade fica desligado (inference-failed)");
+        }
+
+        using var depth = new DepthCoordinator(pipeline, new MaskCache(paths.CacheDirectory, log), settings, log)
+        {
+            KeepDiagnostics = dumpLayers,
+        };
+        var controller = new AppController(settings, log, depth);
         controller.Start();
 
-        using var clock = new DesktopClock(controller, log, probe);
+        using var clock = new DesktopClock(controller, log, probe, dumpLayers ? paths.DiagnosticsDirectory : null);
         try
         {
             clock.Start();

@@ -1,5 +1,7 @@
+using DepthClockWin.Core.Depth;
 using DepthClockWin.Core.Logging;
 using DepthClockWin.Core.Settings;
+using DepthClockWin.Depth;
 using DepthClockWin.Tray;
 
 namespace DepthClockWin.App;
@@ -15,13 +17,28 @@ public sealed class AppController
 
     private readonly SettingsStore _settings;
     private readonly ILog _log;
+    private readonly DepthCoordinator? _depth;
+    private readonly Lock _gate = new();
     private ClockFrameState _frame = new();
+    private DepthState _depthState = DepthState.Initial;
+    private Cutout? _cutout;
 
-    public AppController(SettingsStore settings, ILog log)
+    public AppController(SettingsStore settings, ILog log) : this(settings, log, depth: null)
+    {
+    }
+
+    internal AppController(SettingsStore settings, ILog log, DepthCoordinator? depth)
     {
         _settings = settings;
         _log = log;
+        _depth = depth;
         _settings.Changed += OnSettingsChanged;
+        if (_depth is not null)
+        {
+            _depth.StateChanged += OnDepthChanged;
+            _depth.CutoutReady += OnCutoutReady;
+            _depth.NoticeRequested += OnDepthNotice;
+        }
     }
 
     public ClockFrameState Frame => Volatile.Read(ref _frame);
@@ -29,14 +46,27 @@ public sealed class AppController
     /// <summary>Novo estado publicado. Assinantes em outras threads devem despachar para a própria thread.</summary>
     public event Action<ClockFrameState>? FrameChanged;
 
+    /// <summary>F2-41: aviso do Windows (título, texto). Pode vir de qualquer thread.</summary>
+    public event Action<string, string>? NotificationRequested;
+
     /// <summary>Passo 1 do fluxo principal: carrega settings e publica o relógio sem efeito.</summary>
     public void Start()
     {
         var settings = _settings.Load();
-        Publish(ClockFrameState.From(settings, wallpaperHash: null));
+        Republish();
         _log.Info(Component, $"iniciado; preset={settings.PresetId}, wallpapers salvos={settings.Wallpapers.Count}");
         SyncStartWithWindows(settings);
+
+        // Em paralelo, resolve o wallpaper do monitor alvo (fluxo principal, passo 1).
+        _depth?.Start();
+        _depth?.RequestRefresh("inicialização", force: true);
     }
+
+    /// <summary>F2-02: confere se o wallpaper mudou. <paramref name="force"/> refaz mesmo sem mudança aparente.</summary>
+    public void RefreshWallpaper(string reason, bool force = false) => _depth?.RequestRefresh(reason, force);
+
+    /// <summary>F2-51: pede o recorte para a posição atual do relógio.</summary>
+    internal void RequestCutout(CutoutKey key) => _depth?.RequestCutout(key);
 
     /// <summary>F1-42: o valor no registro <c>Run</c> é o que vale; o menu mostra ele.</summary>
     public bool StartWithWindows => StartupRegistration.IsEnabled();
@@ -69,12 +99,55 @@ public sealed class AppController
         }
     }
 
-    private void OnSettingsChanged(AppSettings settings) =>
-        Publish(ClockFrameState.From(settings, Frame.WallpaperHash));
+    private void OnSettingsChanged(AppSettings settings) => Republish();
 
-    private void Publish(ClockFrameState state)
+    private void OnDepthChanged(DepthState state)
     {
-        Interlocked.Exchange(ref _frame, state);
+        lock (_gate)
+        {
+            _depthState = state;
+            if (_cutout is not null && (state.Status != DepthStatus.Active || _cutout.Key.Hash != state.Hash))
+            {
+                _cutout = null;
+            }
+        }
+
+        Republish();
+    }
+
+    private void OnCutoutReady(Cutout cutout)
+    {
+        lock (_gate)
+        {
+            if (_depthState.Status != DepthStatus.Active || _depthState.Hash != cutout.Key.Hash)
+            {
+                return;
+            }
+
+            _cutout = cutout;
+        }
+
+        Republish();
+    }
+
+    private void OnDepthNotice(DepthOffReason reason) =>
+        NotificationRequested?.Invoke("DepthClockWin", $"Profundidade desativada neste wallpaper: {reason.Describe()}");
+
+    // O estado é recomposto do zero (settings + profundidade + recorte) a cada mudança, sob trava,
+    // porque settings e profundidade chegam de threads diferentes.
+    private void Republish()
+    {
+        ClockFrameState state;
+        lock (_gate)
+        {
+            state = ClockFrameState.From(_settings.Current, _depthState.Hash) with
+            {
+                Depth = _depthState,
+                Cutout = _cutout,
+            };
+            Interlocked.Exchange(ref _frame, state);
+        }
+
         FrameChanged?.Invoke(state);
     }
 }

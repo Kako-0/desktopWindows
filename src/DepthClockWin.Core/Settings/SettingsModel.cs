@@ -29,21 +29,28 @@ public sealed record AppSettings
 
 public sealed record WallpaperSettings
 {
-    /// <summary>Canto superior esquerdo da caixa do relógio, relativo ao monitor (0..1).</summary>
-    public double X { get; init; }
+    /// <summary>
+    /// Canto superior esquerdo da caixa do relógio, relativo ao monitor (0..1).
+    /// <c>null</c> = sem posição salva (a entrada pode existir só para guardar <see cref="DepthNoticeShown"/>).
+    /// </summary>
+    public double? X { get; init; }
 
     /// <inheritdoc cref="X"/>
-    public double Y { get; init; }
+    public double? Y { get; init; }
 
     public double Scale { get; init; } = 1.0;
+
+    /// <summary>Há posição salva (<see cref="X"/> e <see cref="Y"/> preenchidos).</summary>
+    [JsonIgnore]
+    public bool HasPosition => X is not null && Y is not null;
 
     public PositionSource Source { get; init; } = PositionSource.Suggested;
 
     public bool DepthNoticeShown { get; init; }
 
     internal bool IsValid() =>
-        double.IsFinite(X) && X is >= 0 and <= 1 &&
-        double.IsFinite(Y) && Y is >= 0 and <= 1 &&
+        (X is null || (double.IsFinite(X.Value) && X is >= 0 and <= 1)) &&
+        (Y is null || (double.IsFinite(Y.Value) && Y is >= 0 and <= 1)) &&
         double.IsFinite(Scale) && Scale > 0 &&
         Enum.IsDefined(Source);
 }

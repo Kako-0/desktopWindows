@@ -4,14 +4,20 @@
 
 .DESCRIPTION
     O app nunca baixa nada em tempo de execução (NF-20): os .onnx são copiados para models\ no build/publish.
-    O modelo de recorte de sujeito ainda será decidido na Fase 2, então os dois candidatos são baixados;
-    o vencedor será copiado como subject_segmentation.onnx.
+    Os dois candidatos a modelo de recorte de sujeito são baixados; o escolhido em -Subject é copiado
+    como subject_segmentation.onnx, que é o arquivo que o app usa. Trocar o modelo muda a versão do
+    pipeline (tamanho do arquivo) e invalida o cache de máscaras.
+
+.PARAMETER Subject
+    Candidato copiado como subject_segmentation.onnx: rmbg (RMBG-1.4, padrão; decidido na calibração da Fase 2) ou birefnet (BiRefNet-lite).
 
 .PARAMETER Force
     Baixa de novo mesmo se o arquivo já existir.
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet('birefnet', 'rmbg')]
+    [string] $Subject = 'rmbg',
     [switch] $Force
 )
 
@@ -43,3 +49,7 @@ foreach ($m in $models) {
     $sha = (Get-FileHash -Algorithm SHA256 $target).Hash.ToLowerInvariant()
     Write-Host "ok      $($m.File) ($mb MB, sha256 $sha)"
 }
+
+$chosen = if ($Subject -eq 'rmbg') { 'candidate_rmbg_1.4.onnx' } else { 'candidate_birefnet_lite.onnx' }
+Copy-Item -Force (Join-Path $dest $chosen) (Join-Path $dest 'subject_segmentation.onnx')
+Write-Host "ok      subject_segmentation.onnx <- $chosen"
