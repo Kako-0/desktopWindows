@@ -26,7 +26,7 @@ Widget de desktop 100% nativo para Windows com relógio dinâmico inspirado no *
 | **Janela de Configurações** | WinUI 3 | Usado só na UI de configurações/tray, onde não há transparência nem reparent. |
 | **Segmentação / Depth** | ONNX Runtime (CPU) | Inferência só roda quando o wallpaper muda; CPU basta. DirectML fica para depois. |
 | **Modelos** | Depth Anything V2 Small + RMBG/BiRefNet (`.onnx`) | Pipeline híbrido: profundidade cobre paisagens, recorte de sujeito cobre anime/objetos. |
-| **Integração Desktop** | Win32 (`Progman` / `SHELLDLL_DefView`) | Janela filha do `DefView`, abaixo dos ícones (ver seção 5). |
+| **Integração Desktop** | Win32 (`Progman` / `SHELLDLL_DefView`) | Janela filha do `DefView`, acima da lista de ícones e click-through (ver seção 5). |
 
 ---
 
@@ -67,12 +67,13 @@ Para que o relógio se comporte como parte do papel de parede:
 * **Hierarquia no Windows 11 24H2+ (validada no build 26300 / 26H2 pelo spike `spikes/AnchorSpike`):**
   * O `Progman` tem `WS_EX_NOREDIRECTIONBITMAP` (desenha o wallpaper por DirectComposition) e contém `SHELLDLL_DefView` (layered, tela inteira) e, depois do `0x052C`, um `WorkerW` filho.
   * ❌ Filho do `Progman` (abaixo **ou** acima do `DefView`, com ou sem `0x052C`, via `UpdateLayeredWindow` ou `SetLayeredWindowAttributes`): a janela existe e fica visível pela API, mas **nunca aparece na tela**.
-  * ✅ **Filho do `SHELLDLL_DefView`, no fundo do z-order (`HWND_BOTTOM`), abaixo do `SysListView32`:** aparece, transparência por pixel com `UpdateLayeredWindow` funciona, sobrevive a ciclos repetidos de `Win + D`, fica atrás das janelas de apps, os ícones ficam por cima, e é click-through (`WindowFromPoint` devolve o `DefView`).
+  * ⚠️ **Filho do `SHELLDLL_DefView`, no fundo do z-order (`HWND_BOTTOM`), abaixo do `SysListView32`** (vale só com os ícones ocultos; ver revisão abaixo): aparece, transparência por pixel com `UpdateLayeredWindow` funciona, sobrevive a ciclos repetidos de `Win + D`, fica atrás das janelas de apps, os ícones ficam por cima, e é click-through (`WindowFromPoint` devolve o `DefView`).
+  * ✅ **Filho do `SHELLDLL_DefView`, no topo do z-order (`HWND_TOP`), acima do `SysListView32`:** abordagem adotada; aparece com os ícones visíveis ou ocultos, e é click-through (`WindowFromPoint` devolve o `SysListView32`).
   * O `0x052C` **não é necessário** nessa abordagem.
   * Requer manifest declarando compatibilidade com Windows 8+ (janela filha layered).
 * **Pendências da ancoragem (Fase 1):**
   * Reancorar quando o Explorer reiniciar (mensagem `TaskbarCreated`) ou quando o `DefView` for recriado/movido.
-  * Ícones por cima confirmados só pelo z-order: nesta máquina os ícones do desktop estão ocultos, então não houve checagem visual.
+  * ~~Ícones por cima confirmados só pelo z-order~~ → **revisto em 2026-12-10:** com os ícones visíveis, a janela abaixo do `SysListView32` some (a lista cobre o `DefView` inteiro), e como filha do `WorkerW` do `0x052C` também não aparece. A janela passa a ficar **acima** do `SysListView32` (`HWND_TOP`), click-through; o usuário arruma os ícones. O Explorer traz a lista para cima ao mostrar os ícones, então o app a recoloca no topo ao ver `EVENT_OBJECT_SHOW`/`EVENT_OBJECT_REORDER` do Explorer.
   * Manter fallback legado (filho do `WorkerW` top-level) só se um dia houver suporte a < 24H2.
 
 ---
@@ -110,7 +111,7 @@ Substituída pela estrutura em [specs/01-arquitetura.md](specs/01-arquitetura.md
 2. **Hora** (HH:mm), a única parte que participa do efeito de profundidade
 3. Recorte da camada da frente (só na área do relógio)
 4. **Data**, sempre por cima do recorte
-5. Ícones do desktop (sempre por cima de tudo)
+5. ~~Ícones do desktop (sempre por cima de tudo)~~ → no 24H2+ não há como pôr o relógio entre o wallpaper e os ícones (ver seção 5). O relógio fica **acima** dos ícones, click-through; o usuário arruma os ícones para não ficarem sob ele.
 
 ### Relógio e interação
 * **Conteúdo:** hora `HH:mm` + data. Sem segundos, então o redesenho é 1x por minuto.

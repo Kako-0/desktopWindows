@@ -13,6 +13,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DepthClockWin.Core.Tests", "tests\DepthClockWin.Core.Tests\DepthClockWin.Core.Tests.csproj", "{07D783E3-6387-4B66-B023-6214F0179CD4}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DepthClockWin.IntegrationTests", "tests\DepthClockWin.IntegrationTests\DepthClockWin.IntegrationTests.csproj", "{D134A026-54D4-4492-99CD-AB2181AB79D7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -59,6 +61,18 @@ Global
 		{07D783E3-6387-4B66-B023-6214F0179CD4}.Release|x64.Build.0 = Release|Any CPU
 		{07D783E3-6387-4B66-B023-6214F0179CD4}.Release|x86.ActiveCfg = Release|Any CPU
 		{07D783E3-6387-4B66-B023-6214F0179CD4}.Release|x86.Build.0 = Release|Any CPU
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Debug|Any CPU.Build.0 = Debug|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Debug|x64.ActiveCfg = Debug|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Debug|x64.Build.0 = Debug|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Debug|x86.ActiveCfg = Debug|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Debug|x86.Build.0 = Debug|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Release|Any CPU.ActiveCfg = Release|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Release|Any CPU.Build.0 = Release|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Release|x64.ActiveCfg = Release|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Release|x64.Build.0 = Release|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Release|x86.ActiveCfg = Release|x64
+		{D134A026-54D4-4492-99CD-AB2181AB79D7}.Release|x86.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -67,5 +81,6 @@ Global
 		{8266E81D-A660-45A3-8F68-016A728B8C72} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{2AA66B8D-7B73-4F19-A06C-87B85281177E} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{07D783E3-6387-4B66-B023-6214F0179CD4} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{D134A026-54D4-4492-99CD-AB2181AB79D7} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

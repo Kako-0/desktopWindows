@@ -7,8 +7,10 @@
 ### Ancoragem
 
 * **F1-01** DEVE criar a janela do relógio com `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` e estilo `WS_CHILD`.
-* **F1-02** DEVE ancorar a janela como **filha do `SHELLDLL_DefView`** que é filho do `Progman`, posicionada com `HWND_BOTTOM` (abaixo do `SysListView32`).
+* **F1-02** DEVE ancorar a janela como **filha do `SHELLDLL_DefView`** que é filho do `Progman`, posicionada com `HWND_TOP` (**acima** do `SysListView32`).
   * Motivo (spike, build 26300): como filha do `Progman`, em qualquer posição do z-order, a janela não aparece na tela.
+  * Motivo (teste de 2026-12-10, build 26300): abaixo do `SysListView32`, o relógio **some quando os ícones estão visíveis** (a lista de ícones cobre o `DefView` inteiro); como filha do `WorkerW` criado pelo `0x052C`, não aparece. Não existe posição visível entre o wallpaper e os ícones, então o relógio fica por cima deles. Continua click-through; arrumar os ícones para não ficarem sob o relógio fica a cargo do usuário.
+* **F1-08** DEVE manter a janela no topo do z-order do `DefView`: o Explorer traz o `SysListView32` para cima quando os ícones são mostrados. O app escuta `EVENT_OBJECT_SHOW`/`EVENT_OBJECT_REORDER` do processo do Explorer e recoloca a janela no topo na hora; a verificação do minuto (F1-05) também confere.
 * **F1-03** NÃO DEVE enviar `0x052C` ao `Progman` (desnecessário nessa abordagem).
 * **F1-04** Se o `DefView` não for encontrado como filho do `Progman`, DEVE procurá-lo de novo a cada 2 s por até 30 s; se não encontrar, registra erro no log e mostra o estado "Não foi possível se ancorar ao desktop" no tooltip da bandeja.
 * **F1-05** DEVE reancorar quando:
@@ -55,17 +57,18 @@
 
 Automatizados (teste de integração derivado do `AnchorSpike`, rodando no Windows real):
 
-1. A janela é filha do `DefView` e fica abaixo do `SysListView32` no z-order.
+1. A janela é filha do `DefView` e é o primeiro filho dele no z-order (acima do `SysListView32`).
 2. `UpdateLayeredWindow` retorna sucesso.
 3. Depois de `Win + D`, o pixel amostrado na caixa do relógio tem a cor esperada, em 2 ciclos seguidos.
 4. `WindowFromPoint` no centro do relógio **não** retorna a janela do relógio.
 5. Depois de matar e reiniciar o `explorer.exe`, o relógio volta a aparecer em até 5 s.
+6. Com os ícones do desktop visíveis, o pixel amostrado na caixa do relógio tem a cor esperada e `WindowFromPoint` no centro do relógio devolve o `SysListView32`.
 
 Manuais:
 
-6. Com apps abertos, o relógio fica atrás deles.
-7. Com ícones do desktop visíveis, os ícones ficam por cima do relógio, e clicar/arrastar/selecionar ícones sobre o relógio funciona normalmente.
-8. O relógio não aparece no `Alt + Tab` nem na barra de tarefas.
-9. Ao virar o minuto, a hora atualiza em até 1 s; depois de suspender e voltar, a hora está certa.
-10. Com um jogo ou vídeo em tela cheia, o log mostra redesenhos pulados; ao sair da tela cheia, a hora está certa.
-11. Em monitor com escala de 150%, o relógio tem o tamanho correto e não fica borrado.
+7. Com apps abertos, o relógio fica atrás deles.
+8. Com ícones do desktop visíveis, o relógio continua visível (desenhado por cima dos ícones), e clicar/arrastar/selecionar ícones sob o relógio funciona normalmente.
+9. O relógio não aparece no `Alt + Tab` nem na barra de tarefas.
+10. Ao virar o minuto, a hora atualiza em até 1 s; depois de suspender e voltar, a hora está certa.
+11. Com um jogo ou vídeo em tela cheia no monitor do relógio, o log mostra redesenhos pulados; ao sair da tela cheia, a hora está certa. Tela cheia em outro monitor não pausa o relógio.
+12. Em monitor com escala de 150%, o relógio tem o tamanho correto e não fica borrado.

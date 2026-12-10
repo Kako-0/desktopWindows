@@ -27,6 +27,9 @@ public sealed record ClockFrameState
 
     public double Scale { get; init; } = 1.0;
 
+    /// <summary><c>false</c>: sem posição salva para o wallpaper; o overlay usa a posição padrão.</summary>
+    public bool HasSavedPosition { get; init; }
+
     public static ClockFrameState From(AppSettings settings, string? wallpaperHash)
     {
         var state = new ClockFrameState
@@ -38,7 +41,7 @@ public sealed record ClockFrameState
         };
 
         return wallpaperHash is not null && settings.Wallpapers.TryGetValue(wallpaperHash, out var saved)
-            ? state with { X = saved.X, Y = saved.Y, Scale = saved.Scale }
+            ? state with { X = saved.X, Y = saved.Y, Scale = saved.Scale, HasSavedPosition = true }
             : state;
     }
 }
