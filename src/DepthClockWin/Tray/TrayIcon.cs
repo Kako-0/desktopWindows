@@ -2,8 +2,15 @@ using DepthClockWin.Native;
 
 namespace DepthClockWin.Tray;
 
-/// <summary>Item do menu da bandeja. <c>null</c> na lista vira separador.</summary>
-internal sealed record TrayMenuItem(string Text, Action OnClick, bool Checked = false, bool Enabled = true);
+/// <summary>
+/// Item do menu da bandeja. <c>null</c> na lista vira separador. Com <see cref="Children"/>, vira um
+/// submenu (F3: Estilo, Cor do texto, Monitor) e <see cref="OnClick"/> não é usado.
+/// </summary>
+internal sealed record TrayMenuItem(
+    string Text, Action OnClick, bool Checked = false, bool Enabled = true, IReadOnlyList<TrayMenuItem?>? Children = null)
+{
+    public static TrayMenuItem Submenu(string text, IReadOnlyList<TrayMenuItem?> children) => new(text, () => { }, Children: children);
+}
 
 /// <summary>
 /// Ícone da bandeja (F1-40/F1-41): tooltip "DepthClockWin" + estado e menu de contexto montado na hora
@@ -121,21 +128,11 @@ internal sealed class TrayIcon : IDisposable
 
     private void ShowMenu(int x, int y)
     {
-        var items = _buildMenu();
+        var commands = new List<TrayMenuItem>();
         var menu = Win32.CreatePopupMenu();
         try
         {
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (items[i] is not { } item)
-                {
-                    Win32.AppendMenu(menu, Win32.MF_SEPARATOR, 0, null);
-                    continue;
-                }
-
-                var flags = Win32.MF_STRING | (item.Checked ? Win32.MF_CHECKED : 0) | (item.Enabled ? 0 : Win32.MF_GRAYED);
-                Win32.AppendMenu(menu, flags, (nuint)(i + 1), item.Text);
-            }
+            Append(menu, _buildMenu(), commands);
 
             // Sem isso o menu não fecha ao clicar fora (KB135788).
             Win32.SetForegroundWindow(_host);
@@ -143,14 +140,39 @@ internal sealed class TrayIcon : IDisposable
                 menu, Win32.TPM_RIGHTBUTTON | Win32.TPM_RETURNCMD | Win32.TPM_NONOTIFY | Win32.TPM_BOTTOMALIGN, x, y, _host, 0);
             Win32.PostMessage(_host, Win32.WM_NULL, 0, 0);
 
-            if (command > 0 && items[command - 1] is { Enabled: true } chosen)
+            if (command > 0 && command <= commands.Count && commands[command - 1] is { Enabled: true } chosen)
             {
                 chosen.OnClick();
             }
         }
         finally
         {
-            Win32.DestroyMenu(menu);
+            Win32.DestroyMenu(menu); // destrói os submenus junto
+        }
+    }
+
+    // Itens com ação ganham ids 1..n na ordem em que aparecem; submenus são anexados com MF_POPUP.
+    private static void Append(nint menu, IReadOnlyList<TrayMenuItem?> items, List<TrayMenuItem> commands)
+    {
+        foreach (var entry in items)
+        {
+            if (entry is not { } item)
+            {
+                Win32.AppendMenu(menu, Win32.MF_SEPARATOR, 0, null);
+                continue;
+            }
+
+            var state = (item.Checked ? Win32.MF_CHECKED : 0) | (item.Enabled ? 0 : Win32.MF_GRAYED);
+            if (item.Children is { } children)
+            {
+                var submenu = Win32.CreatePopupMenu();
+                Append(submenu, children, commands);
+                Win32.AppendMenu(menu, Win32.MF_POPUP | state, (nuint)submenu, item.Text);
+                continue;
+            }
+
+            commands.Add(item);
+            Win32.AppendMenu(menu, Win32.MF_STRING | state, (nuint)commands.Count, item.Text);
         }
     }
 

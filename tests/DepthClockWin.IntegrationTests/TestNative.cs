@@ -15,6 +15,11 @@ internal static partial class TestNative
     public const long WS_EX_TRANSPARENT = 0x00000020;
     public const long WS_EX_TOOLWINDOW = 0x00000080;
     public const long WS_EX_NOACTIVATE = 0x08000000;
+    public const long WS_EX_TOPMOST = 0x00000008;
+    public const long WS_POPUP = 0x80000000;
+    public const uint WM_KEYDOWN = 0x0100;
+    public const int VK_ESCAPE = 0x1B;
+    public const int VK_RIGHT = 0x27;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT

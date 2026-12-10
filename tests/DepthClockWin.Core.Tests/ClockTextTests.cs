@@ -44,3 +44,36 @@ public sealed class ClockTextTests
         Assert.Equal("Wednesday, December 9", ClockText.FormatLongDate(new DateTime(2026, 12, 9), culture));
     }
 }
+
+public sealed class ClockTextFormatTests
+{
+    private static System.Globalization.CultureInfo PtBr()
+    {
+        var culture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+        var f = culture.DateTimeFormat;
+        f.DayNames = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+        f.AbbreviatedDayNames = ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."];
+        f.MonthNames = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro", ""];
+        f.MonthGenitiveNames = f.MonthNames;
+        f.AbbreviatedMonthNames = ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez.", ""];
+        f.AbbreviatedMonthGenitiveNames = f.AbbreviatedMonthNames;
+        f.MonthDayPattern = "d 'de' MMMM";
+        return culture;
+    }
+
+    [Theory] // F3-30: formatos da tabela de presets (terça, 8/12/2026)
+    [InlineData(DateStyle.Long, "terça-feira, 8 de dezembro")]
+    [InlineData(DateStyle.WeekdayDayMonth, "ter., 8 dez.")]
+    [InlineData(DateStyle.DayMonthWeekday, "8 dez. · ter.")]
+    [InlineData(DateStyle.WeekdayDay, "ter. 8")]
+    public void FormatDate_FormatosDosPresets(DateStyle style, string expected) =>
+        Assert.Equal(expected, ClockText.FormatDate(new DateTime(2026, 12, 8), PtBr(), style));
+
+    [Fact]
+    public void FormatTimeLines_EmpilhadoSeparaHoraEMinuto()
+    {
+        var time = new DateTime(2026, 12, 9, 7, 5, 0);
+        Assert.Equal(["07:05"], ClockText.FormatTimeLines(time, stacked: false));
+        Assert.Equal(["07", "05"], ClockText.FormatTimeLines(time, stacked: true));
+    }
+}

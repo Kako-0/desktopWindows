@@ -7,6 +7,8 @@ public sealed class AppFixture : IDisposable
 {
     public const string OverlayClass = "DepthClockWin.Overlay";
     public const string HostClass = "DepthClockWin.Host";
+    public const string EditorClass = "DepthClockWin.Editor";
+    public const uint WmAppOpenEditor = 0x8000 + 4; // DesktopClock.WmAppOpenEditor
     public const int ProbeBandHeight = 24; // ClockRenderer.ProbeBandHeight
 
     private readonly Process? _process;
@@ -51,6 +53,12 @@ public sealed class AppFixture : IDisposable
         var (_, defView) = TestNative.FindDesktop();
         return defView == 0 ? 0 : TestNative.FindOwnedWindow(defView, OverlayClass, _process!.Id);
     }
+
+    /// <summary>Janela oculta do host (recebe broadcasts, timers e o callback da bandeja).</summary>
+    public nint FindHost() => TestNative.FindOwnedWindow(0, HostClass, _process!.Id);
+
+    /// <summary>Janela do Modo Edição (top-level); 0 se fechada.</summary>
+    public nint FindEditor() => TestNative.FindOwnedWindow(0, EditorClass, _process!.Id);
 
     public static string ExePath()
     {

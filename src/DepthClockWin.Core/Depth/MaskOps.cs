@@ -274,6 +274,33 @@ public static class MaskOps
         return result;
     }
 
+    /// <summary>
+    /// Oclusão (F3-08): média do alfa (0..1) de <paramref name="plane"/> (<paramref name="width"/> ×
+    /// <paramref name="height"/>, linha a linha) dentro de <paramref name="box"/>. A parte da caixa fora
+    /// do plano conta como 0. Caixa vazia → 0.
+    /// </summary>
+    public static double MeanInBox(byte[] plane, int width, int height, PixelRect box)
+    {
+        if (box.Width <= 0 || box.Height <= 0)
+        {
+            return 0;
+        }
+
+        int x0 = Math.Max(box.X, 0), x1 = Math.Min(box.Right, width);
+        int y0 = Math.Max(box.Y, 0), y1 = Math.Min(box.Bottom, height);
+        long sum = 0;
+        for (var y = y0; y < y1; y++)
+        {
+            var row = plane.AsSpan((y * width) + x0, Math.Max(x1 - x0, 0));
+            foreach (var value in row)
+            {
+                sum += value;
+            }
+        }
+
+        return sum / (255.0 * box.Width * box.Height);
+    }
+
     /// <summary>Amostra bilinear em coordenadas de índice de pixel (borda replicada).</summary>
     public static byte SampleBilinear(GrayMap map, double u, double v)
     {

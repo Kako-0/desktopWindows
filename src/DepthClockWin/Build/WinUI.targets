@@ -1,0 +1,127 @@
+<Project>
+  <!--
+    Ajustes para compilar o WinUI 3 (Windows App SDK, self-contained, sem XAML) também no WSL/Linux,
+    com o mesmo resultado que no Windows:
+
+    1. Manifesto: o SDK mescla o manifesto de ativação (classes WinRT) com o app.manifest usando mt.exe,
+       que não roda com caminhos do Linux. Aqui a mescla é feita em C#.
+    2. Caixa de letras: o PRI do WinUI cita "NoiseAsset_256X256_PNG.png", mas o pacote traz
+       "..._256x256_...". No Windows isso não importa; no Linux a cópia falha.
+    3. resources.pri: o WinUI precisa dele para achar os temas dos controles. A geração padrão chama o
+       makepri.exe com caminhos absolutos do Linux; aqui ele roda com caminhos relativos, que funcionam
+       tanto no Windows quanto pelo interop do WSL. Só os PRIs do framework entram (o app não tem
+       recursos próprios).
+  -->
+
+  <UsingTask TaskName="DcwMergeAppManifests" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Inputs ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Output ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Xml.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        XDocument merged = null;
+        foreach (var item in Inputs)
+        {
+            var doc = XDocument.Load(item.ItemSpec);
+            if (merged == null) { merged = doc; continue; }
+            foreach (var attr in doc.Root.Attributes())
+            {
+                if (attr.IsNamespaceDeclaration && merged.Root.Attribute(attr.Name) == null)
+                {
+                    merged.Root.Add(new XAttribute(attr));
+                }
+            }
+            merged.Root.Add(doc.Root.Elements());
+        }
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Output)));
+        merged.Save(Output);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- 1. Substitui o target homônimo de Microsoft.WindowsAppSDK.SelfContained.targets (definido depois, vale este). -->
+  <Target Name="CreateWinRTRegistration"
+          BeforeTargets="AssignTargetPaths;CoreCompile"
+          DependsOnTargets="GetNewAppManifestValues;AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+          Inputs="$(MSBuildAllProjects);$(UserApplicationManifest);@(MicrosoftWindowsAppSDKAppxFragmentFiles)"
+          Outputs="$(ApplicationManifest)">
+    <MakeDir Directories="$(SelfContainedIntermediateOutputPath)Manifests\" />
+    <PropertyGroup>
+      <WindowsAppSDKAppManifest>$(SelfContainedIntermediateOutputPath)Manifests\WindowsAppSDK.manifest</WindowsAppSDKAppManifest>
+    </PropertyGroup>
+    <GenerateAppManifestFromAppxFragments
+        RedirectDlls="false"
+        FrameworkDlls="@(MicrosoftWindowsAppSDKDllFiles)"
+        AppxFragments="@(MicrosoftWindowsAppSDKAppxFragmentFiles)"
+        OutAppManifest="$(WindowsAppSDKAppManifest)" />
+    <ItemGroup>
+      <_DcwManifestInputs Include="$(UserApplicationManifest)" Condition="'$(UserApplicationManifest)' != ''" />
+      <_DcwManifestInputs Include="$(WindowsAppSDKAppManifest)" />
+    </ItemGroup>
+    <DcwMergeAppManifests Inputs="@(_DcwManifestInputs)" Output="$(ApplicationManifest)" />
+  </Target>
+
+  <!-- 2. -->
+  <Target Name="_DcwFixPriPayloadCase" AfterTargets="AddPriPayloadFilesToCopyToOutputDirectoryItems" Condition="'$(OS)' != 'Windows_NT'">
+    <ItemGroup>
+      <_DcwMissingPayload Include="@(_AllChildProjectItemsWithTargetPath)" Condition="!Exists('%(FullPath)')" />
+      <_AllChildProjectItemsWithTargetPath Remove="@(_DcwMissingPayload)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- 3. -->
+  <PropertyGroup>
+    <_DcwPriDir>$(IntermediateOutputPath)pri/</_DcwPriDir>
+    <_DcwResourcesPri>$(_DcwPriDir)resources.pri</_DcwResourcesPri>
+  </PropertyGroup>
+
+  <Target Name="_DcwCollectFrameworkPri" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <_DcwFrameworkPri Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.pri'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_DcwGenerateResourcesPri"
+          DependsOnTargets="_DcwCollectFrameworkPri"
+          BeforeTargets="GetCopyToOutputDirectoryItems"
+          Inputs="@(_DcwFrameworkPri);$(MSBuildThisFileFullPath)"
+          Outputs="$(_DcwResourcesPri)">
+    <PropertyGroup>
+      <_DcwMakePri>$([MSBuild]::NormalizePath('$(MakePriExeFullPath)'))</_DcwMakePri>
+    </PropertyGroup>
+    <Error Condition="'@(_DcwFrameworkPri)' == ''" Text="Nenhum .pri do Windows App SDK encontrado para gerar o resources.pri." />
+    <Error Condition="!Exists('$(_DcwMakePri)')" Text="makepri.exe não encontrado em $(_DcwMakePri)." />
+
+    <RemoveDir Directories="$(_DcwPriDir)" />
+    <Copy SourceFiles="@(_DcwFrameworkPri)" DestinationFolder="$(_DcwPriDir)in" />
+    <WriteLinesToFile File="$(_DcwPriDir)in/pri.resfiles" Lines="@(_DcwFrameworkPri->'%(Filename)%(Extension)')" Overwrite="true" />
+    <WriteLinesToFile File="$(_DcwPriDir)priconfig.xml" Overwrite="true" Lines="&lt;?xml version=&quot;1.0&quot; encoding=&quot;utf-8&quot;?&gt;
+&lt;resources targetOsVersion=&quot;10.0.0&quot; majorVersion=&quot;1&quot;&gt;
+  &lt;index root=&quot;\&quot; startIndexAt=&quot;pri.resfiles&quot;&gt;
+    &lt;default&gt;
+      &lt;qualifier name=&quot;Language&quot; value=&quot;en-US&quot; /&gt;
+      &lt;qualifier name=&quot;Contrast&quot; value=&quot;standard&quot; /&gt;
+      &lt;qualifier name=&quot;Scale&quot; value=&quot;200&quot; /&gt;
+      &lt;qualifier name=&quot;HomeRegion&quot; value=&quot;001&quot; /&gt;
+      &lt;qualifier name=&quot;TargetSize&quot; value=&quot;256&quot; /&gt;
+      &lt;qualifier name=&quot;LayoutDirection&quot; value=&quot;LTR&quot; /&gt;
+      &lt;qualifier name=&quot;DXFeatureLevel&quot; value=&quot;DX9&quot; /&gt;
+      &lt;qualifier name=&quot;Configuration&quot; value=&quot;&quot; /&gt;
+      &lt;qualifier name=&quot;AlternateForm&quot; value=&quot;&quot; /&gt;
+      &lt;qualifier name=&quot;Platform&quot; value=&quot;UAP&quot; /&gt;
+    &lt;/default&gt;
+    &lt;indexer-config type=&quot;PRI&quot; /&gt;
+    &lt;indexer-config type=&quot;RESFILES&quot; qualifierDelimiter=&quot;.&quot; /&gt;
+  &lt;/index&gt;
+&lt;/resources&gt;" />
+    <Exec Command="&quot;$(_DcwMakePri)&quot; new /pr in /cf priconfig.xml /of resources.pri /in $(AssemblyName) /o" WorkingDirectory="$(_DcwPriDir)" StandardOutputImportance="low" />
+  </Target>
+
+  <Target Name="_DcwAddResourcesPri" AfterTargets="_DcwGenerateResourcesPri" BeforeTargets="GetCopyToOutputDirectoryItems">
+    <ItemGroup>
+      <ContentWithTargetPath Include="$(_DcwResourcesPri)" TargetPath="resources.pri" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

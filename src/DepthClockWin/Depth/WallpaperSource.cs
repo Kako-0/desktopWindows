@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using DepthClockWin.Core.Clock;
 using DepthClockWin.Native;
-using DepthClockWin.Overlay;
 
 namespace DepthClockWin.Depth;
 
@@ -25,21 +24,24 @@ internal sealed record WallpaperSnapshot(
 /// <summary>Consulta o <c>IDesktopWallpaper</c>. Chamar só em threads de background (COM fora de processo).</summary>
 internal static class WallpaperSource
 {
-    /// <summary>F2-01: caminho e modo de ajuste do monitor alvo (nesta fase, o principal — F1-50).</summary>
-    public static WallpaperSnapshot Resolve()
+    /// <summary>
+    /// F2-01/F3-42: caminho e modo de ajuste do monitor alvo (<paramref name="targetDevicePath"/>; se não
+    /// estiver conectado, o principal — F3-41).
+    /// </summary>
+    public static WallpaperSnapshot Resolve(string? targetDevicePath)
     {
-        var primary = MonitorInfo.Primary().Rect;
+        var target = DisplayMonitors.ResolveTarget(DisplayMonitors.Enumerate(), targetDevicePath).Info.Rect;
         var wallpaper = DesktopWallpaper.Create();
         try
         {
-            var monitorId = FindMonitorId(wallpaper, primary);
+            var monitorId = FindMonitorId(wallpaper, target);
             var path = wallpaper.GetWallpaper(monitorId) ?? "";
             var position = wallpaper.GetPosition();
 
             var info = path.Length > 0 ? new FileInfo(path) : null;
             return info is { Exists: true }
-                ? new WallpaperSnapshot(monitorId, primary.Width, primary.Height, path, position, info.LastWriteTimeUtc, info.Length)
-                : new WallpaperSnapshot(monitorId, primary.Width, primary.Height, path, position, default, -1);
+                ? new WallpaperSnapshot(monitorId, target.Width, target.Height, path, position, info.LastWriteTimeUtc, info.Length)
+                : new WallpaperSnapshot(monitorId, target.Width, target.Height, path, position, default, -1);
         }
         finally
         {

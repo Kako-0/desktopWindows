@@ -6,7 +6,7 @@
 | :--- | :--- | :--- |
 | Runtime | C# / **.NET 10 (LTS)**, self-contained, x64 | .NET 8 e .NET 9 saíram de suporte em novembro de 2026. |
 | Overlay do relógio | Janela Win32 crua + Direct2D/DirectWrite (via Vortice.Windows) + `UpdateLayeredWindow` | Validado no spike. WinUI 3 não é usado no overlay. |
-| Janela de configurações | WinUI 3 (Windows App SDK, unpackaged, self-contained) | Sem transparência nem reparent. |
+| Janela de configurações | WinUI 3 (`Microsoft.WindowsAppSDK.WinUI`, unpackaged, self-contained, sem XAML) | Sem transparência nem reparent. Thread STA própria. Ver [04](04-fase3-edicao.md#implementação-da-janela-2026-12-10). |
 | Bandeja | `Shell_NotifyIcon` (Win32) | Na thread do overlay. |
 | Notificações | `Shell_NotifyIcon` com `NIF_INFO` (balão da bandeja) | Toast do desligamento automático; no Windows 11 vira notificação. `AppNotificationManager` quando a UI WinUI 3 existir. |
 | Inferência | ONNX Runtime, execution provider CPU | Sessões criadas sob demanda e descartadas depois. |
@@ -116,18 +116,20 @@ DepthClockWin/
 ├── src/
 │   ├── DepthClockWin/                 # exe: composição, Win32, Direct2D, ONNX, WinUI 3
 │   │   ├── App/                       # Program.cs, AppController, ClockFrameState
-│   │   ├── Native/                    # P/Invoke, DesktopAnchor, IDesktopWallpaper
+│   │   ├── Native/                    # P/Invoke, DesktopAnchor, IDesktopWallpaper, DisplayMonitors
 │   │   ├── Overlay/                   # ClockOverlayWindow, ClockRenderer, MinuteTicker, FullscreenDetector
-│   │   ├── Editor/                    # EditorWindow
+│   │   ├── Editor/                    # EditorWindow, EditorBackdrop (camadas da prévia)
 │   │   ├── Tray/                      # TrayIcon
 │   │   ├── Depth/                     # DepthCoordinator, DepthPipeline, OnnxModels, WallpaperSource/Image, Calibration
-│   │   ├── Settings/                  # SettingsStore, SettingsWindow (WinUI 3)
+│   │   ├── Settings/                  # SettingsUi (thread do WinUI), SettingsWindow (WinUI 3)
+│   │   ├── Build/WinUI.targets        # manifesto, resources.pri e ajustes para compilar no WSL
 │   │   └── app.manifest               # Win8+ supportedOS, PerMonitorV2
 │   └── DepthClockWin.Core/            # lógica pura, sem Win32/ONNX: testável
 │       ├── Depth/                     # FillMapping, MaskConfidence (Otsu, Cs, Cd), DepthDecision (vencedor +
 │       │                              # regras de desligamento), DepthAnalysis, MaskOps, MaskCache, GrayPng
 │       ├── PositionScoring.cs
-│       ├── ClockLayout.cs             # caixas da hora/data por preset e escala
+│       ├── Clock/                     # ClockPreset(s), ClockLayout (caixas por preset e escala), ClockText,
+│       │                              # ClockPlacement, ClockEditSession (regras do Modo Edição)
 │       └── SettingsModel.cs
 ├── tests/
 │   ├── DepthClockWin.Core.Tests/

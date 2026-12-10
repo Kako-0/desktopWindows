@@ -6,7 +6,9 @@ using DepthClockWin.App;
 using DepthClockWin.Core.Clock;
 using DepthClockWin.Core.Desktop;
 using DepthClockWin.Core.Logging;
+using DepthClockWin.Core.Settings;
 using DepthClockWin.Depth;
+using DepthClockWin.Editor;
 using DepthClockWin.Native;
 using DepthClockWin.Tray;
 
@@ -34,6 +36,9 @@ internal sealed class DesktopClock : IDisposable
     private const uint WmAppReanchor = Win32.WM_APP + 2;
     private const uint WmAppNotice = Win32.WM_APP + 3;
 
+    /// <summary>Abre o Modo Edição como o item do menu (usado pelos testes de integração).</summary>
+    public const uint WmAppOpenEditor = Win32.WM_APP + 4;
+
     private static readonly TimeSpan RenderBudget = TimeSpan.FromMilliseconds(16); // NF-05
     private static DesktopClock? s_instance;
 
@@ -41,6 +46,7 @@ internal sealed class DesktopClock : IDisposable
     private readonly ILog _log;
     private readonly bool _probe;
     private readonly string? _dumpLayersDirectory;
+    private readonly Action? _openSettings;
     private readonly DesktopAnchor _anchor = new();
     private readonly AnchorRetryPolicy _retry = new();
     private readonly FullscreenDetector _detector = new();
@@ -63,15 +69,22 @@ internal sealed class DesktopClock : IDisposable
     private bool _firstFramePresented;
     private PixelRect? _placed;
     private Cutout? _lastCutout;
+    private IReadOnlyList<DisplayMonitor>? _monitors;
+    private EditorWindow? _editor;
 
     /// <param name="dumpLayersDirectory"><c>--dump-layers</c>: pasta onde salvar as camadas a cada recorte novo.</param>
-    public DesktopClock(AppController controller, ILog log, bool probe, string? dumpLayersDirectory = null)
+    /// <param name="openSettings">Abre a janela de configurações (F3-50).</param>
+    public DesktopClock(AppController controller, ILog log, bool probe, string? dumpLayersDirectory = null, Action? openSettings = null)
     {
         _dumpLayersDirectory = dumpLayersDirectory;
+        _openSettings = openSettings;
         _controller = controller;
         _log = log;
         _probe = probe;
     }
+
+    /// <summary><c>--edit</c>: abre o Modo Edição na primeira ancoragem.</summary>
+    public bool OpenEditorWhenAnchored { get; set; }
 
     public unsafe void Start()
     {
@@ -128,6 +141,7 @@ internal sealed class DesktopClock : IDisposable
         if (msg == _taskbarCreated && msg != 0)
         {
             _log.Info(Component, "Explorer reiniciou (TaskbarCreated)");
+            _editor?.Cancel("Explorer reiniciou"); // F3-09
             _tray?.Add();
             BeginAnchoring("Explorer reiniciou");
             _controller.RefreshWallpaper("Explorer reiniciou");
@@ -142,6 +156,7 @@ internal sealed class DesktopClock : IDisposable
 
             case WmAppFrame:
                 _tray?.SetDetail(_controller.Frame.Depth.TrayText); // F2-42
+                _editor?.UpdateDepth(_controller.Frame.Depth, _controller.Frame.WallpaperHash);
                 Redraw("estado novo");
                 return 0;
 
@@ -160,6 +175,10 @@ internal sealed class DesktopClock : IDisposable
                 BeginAnchoring("janela do relógio destruída");
                 return 0;
 
+            case WmAppOpenEditor:
+                OpenEditor();
+                return 0;
+
             case Win32.WM_SETTINGCHANGE when wParam == Win32.SPI_SETDESKWALLPAPER: // F2-02
                 _controller.RefreshWallpaper("wallpaper mudou");
                 Win32.SetTimer(_host!.Handle, TimerWallpaperRecheck, WallpaperRecheckMs, 0);
@@ -175,6 +194,8 @@ internal sealed class DesktopClock : IDisposable
             case Win32.WM_DISPLAYCHANGE:
             case Win32.WM_DPICHANGED:
                 _log.Info(Component, $"monitores mudaram (msg 0x{msg:X})");
+                _monitors = null; // F3-41: o monitor escolhido pode ter saído ou voltado
+                _editor?.Cancel("monitores mudaram");
                 CheckAnchor();
                 _controller.RefreshWallpaper("monitores mudaram");
                 Redraw("monitores mudaram");
@@ -257,6 +278,7 @@ internal sealed class DesktopClock : IDisposable
         {
             _detector.SessionLocked = true;
             _log.Info(Component, "sessão bloqueada");
+            _editor?.Cancel("sessão bloqueada"); // F3-09
         }
         else if (reason == Win32.WTS_SESSION_UNLOCK)
         {
@@ -324,6 +346,12 @@ internal sealed class DesktopClock : IDisposable
                 HookShell();
                 _tray?.SetStatus("no desktop");
                 Redraw("ancorado", layout);
+                if (OpenEditorWhenAnchored)
+                {
+                    OpenEditorWhenAnchored = false;
+                    OpenEditor();
+                }
+
                 return;
             }
         }
@@ -423,6 +451,7 @@ internal sealed class DesktopClock : IDisposable
         _anchored = false;
         _anchor.Reset();
         _placed = null;
+        _editor?.Cancel("o Explorer destruiu a janela do relógio"); // F3-09
         if (!_stopping)
         {
             _log.Warn(Component, "a janela do relógio foi destruída pelo sistema (Explorer reiniciou?)");
@@ -442,7 +471,8 @@ internal sealed class DesktopClock : IDisposable
 
     private void Redraw(string reason, ClockLayout? precomputed = null)
     {
-        if (_stopping || !_anchored || _overlay is not { IsAlive: true } overlay || _renderer is null)
+        // F3-03: com o editor aberto a janela ancorada fica oculta; redesenha quando ele fechar.
+        if (_stopping || _editor is not null || !_anchored || _overlay is not { IsAlive: true } overlay || _renderer is null)
         {
             return;
         }
@@ -475,10 +505,11 @@ internal sealed class DesktopClock : IDisposable
             var cutout = CurrentCutout(rect, monitor);
             var watch = Stopwatch.StartNew();
             var now = DateTime.Now;
-            if (!_renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe, cutout))
+            var tone = ToneOf(_controller.Frame.TextColor);
+            if (!_renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe, cutout, ClockLayers.All, tone))
             {
                 _log.Warn(Component, "Direct2D pediu para recriar o alvo; redesenhando");
-                _renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe, cutout);
+                _renderer.Render(layout, now, CultureInfo.CurrentCulture, _probe, cutout, ClockLayers.All, tone);
             }
 
             if (!overlay.Present(_renderer.SurfaceDc, layout.Width, layout.Height, out var error))
@@ -608,7 +639,7 @@ internal sealed class DesktopClock : IDisposable
     private (ClockLayout Layout, PixelRect Rect, MonitorInfo Monitor) ComputePlacement()
     {
         var frame = _controller.Frame;
-        var monitor = MonitorInfo.Primary(); // F1-50: monitor principal nesta fase
+        var monitor = TargetMonitor().Info;
         var layout = ClockLayout.Compute(ClockPresets.Get(frame.PresetId), frame.Scale, monitor.Dpi);
         var (x, y) = ClockPlacement.Resolve(
             monitor.Rect, monitor.WorkArea, layout.Width, layout.Height,
@@ -618,11 +649,131 @@ internal sealed class DesktopClock : IDisposable
 
     // ---------------- Bandeja ----------------
 
+    // ---------------- Monitor alvo ----------------
+
+    /// <summary>
+    /// F3-41: o monitor escolhido, se conectado; senão o principal (sem apagar a escolha). A lista é
+    /// refeita quando os monitores mudam; a geometria (área de trabalho, DPI) é lida de novo a cada vez.
+    /// </summary>
+    private DisplayMonitor TargetMonitor()
+    {
+        _monitors ??= DisplayMonitors.Enumerate();
+        var target = DisplayMonitors.ResolveTarget(_monitors, _controller.Frame.MonitorDevicePath);
+        var fresh = MonitorInfo.From(target.Info.Handle);
+        if (fresh.Rect.Width > 0 && fresh.Rect.Height > 0)
+        {
+            return target with { Info = fresh };
+        }
+
+        _monitors = DisplayMonitors.Enumerate(); // handle velho: os monitores mudaram sem aviso
+        return DisplayMonitors.ResolveTarget(_monitors, _controller.Frame.MonitorDevicePath);
+    }
+
+    /// <summary>F3-33: antes da Fase 4, "Automática" equivale a "Clara".</summary>
+    private static TextTone ToneOf(TextColorMode mode) => mode == TextColorMode.Dark ? TextTone.Dark : TextTone.Light;
+
+    // ---------------- Modo Edição ----------------
+
+    /// <summary>F3-01/F3-02: abre o editor no monitor alvo, com a posição e a escala atuais.</summary>
+    private void OpenEditor()
+    {
+        if (_editor is not null || _stopping)
+        {
+            return;
+        }
+
+        try
+        {
+            var frame = _controller.Frame;
+            var (_, rect, monitor) = ComputePlacement();
+            var context = new EditorContext(
+                monitor, ClockPresets.Get(frame.PresetId), frame.Scale, rect.X, rect.Y,
+                frame.WallpaperHash, frame.Depth, ToneOf(frame.TextColor));
+            var editor = new EditorWindow(context, _log);
+            editor.Closed += OnEditorClosed;
+            _editor = editor;
+            if (_overlay is { IsAlive: true } overlay)
+            {
+                Win32.ShowWindow(overlay.Handle, Win32.SW_HIDE); // F3-03
+            }
+
+            editor.Open();
+        }
+        catch (Exception ex)
+        {
+            _log.Error(Component, "não foi possível abrir o Modo Edição", ex);
+            var failed = _editor;
+            _editor = null;
+            failed?.Destroy();
+            ShowOverlay("falha ao abrir o editor");
+        }
+    }
+
+    private void OnEditorClosed(EditorResult result)
+    {
+        var hash = _editor?.WallpaperHash;
+        _editor = null;
+        if (result.Saved && hash is not null)
+        {
+            // F3-20: posição relativa ao monitor + escala, na entrada do hash atual, source = user.
+            _controller.SavePosition(hash, result.RelativeX, result.RelativeY, result.Scale);
+        }
+
+        _log.Info(Component, $"Modo Edição encerrado ({result.Reason})");
+        ShowOverlay("Modo Edição encerrado");
+    }
+
+    private void ShowOverlay(string reason)
+    {
+        if (_overlay is { IsAlive: true } overlay)
+        {
+            Win32.ShowWindow(overlay.Handle, Win32.SW_SHOWNA);
+        }
+
+        Redraw(reason);
+    }
+
+    // ---------------- Bandeja ----------------
+
+    /// <summary>Menu completo da Fase 3 (spec 04, "Menu da bandeja").</summary>
     private IReadOnlyList<TrayMenuItem?> BuildMenu()
     {
+        var settings = _controller.Settings;
         var startup = _controller.StartWithWindows;
+
+        var presets = ClockPresets.All
+            .Select(p => (TrayMenuItem?)new TrayMenuItem(p.Id, () => _controller.SetPreset(p.Id), Checked: p.Id == settings.PresetId))
+            .ToList();
+
+        TrayMenuItem Color(string text, TextColorMode mode) =>
+            new(text, () => _controller.SetTextColor(mode), Checked: settings.TextColor == mode);
+
+        _monitors = DisplayMonitors.Enumerate();
+        var target = DisplayMonitors.ResolveTarget(_monitors, settings.MonitorDevicePath);
+        var monitors = _monitors
+            .Select(m => (TrayMenuItem?)new TrayMenuItem(m.Label,
+                () => _controller.SetMonitor(m.IsPrimary && settings.MonitorDevicePath is null ? null : m.DevicePath),
+                Checked: ReferenceEquals(m, target)))
+            .ToList();
+        if (settings.MonitorDevicePath is not null && !target.Matches(settings.MonitorDevicePath))
+        {
+            monitors.Add(null);
+            monitors.Add(new TrayMenuItem("Monitor escolhido desconectado; usando o principal", () => { }, Enabled: false));
+        }
+
         return
         [
+            new TrayMenuItem("Editar posição", OpenEditor, Enabled: _anchored && _editor is null),
+            TrayMenuItem.Submenu("Estilo", presets),
+            TrayMenuItem.Submenu("Cor do texto",
+            [
+                Color("Automática", TextColorMode.Auto),
+                Color("Clara", TextColorMode.Light),
+                Color("Escura", TextColorMode.Dark),
+            ]),
+            TrayMenuItem.Submenu("Monitor", monitors),
+            null,
+            new TrayMenuItem("Configurações…", () => _openSettings?.Invoke(), Enabled: _openSettings is not null),
             new TrayMenuItem("Iniciar com o Windows", () => _controller.SetStartWithWindows(!startup), Checked: startup),
             null,
             new TrayMenuItem("Sair", Exit),
@@ -645,6 +796,7 @@ internal sealed class DesktopClock : IDisposable
         }
 
         _stopping = true;
+        _editor?.Cancel("saindo");
         if (_host is { Handle: not 0 } host)
         {
             Win32.KillTimer(host.Handle, TimerMinute);

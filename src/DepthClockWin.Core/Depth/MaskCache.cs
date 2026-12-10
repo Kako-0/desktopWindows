@@ -162,6 +162,41 @@ public sealed class MaskCache
         }
     }
 
+    /// <summary>
+    /// F3-50: "Limpar cache de máscaras". Apaga todas as entradas (inclusive restos <c>.tmp</c>).
+    /// Retorna quantas entradas foram apagadas; as que não puderam ser apagadas ficam no log.
+    /// </summary>
+    public int Clear()
+    {
+        lock (_gate)
+        {
+            if (!Directory.Exists(_root))
+            {
+                return 0;
+            }
+
+            var removed = 0;
+            foreach (var dir in new DirectoryInfo(_root).EnumerateDirectories().ToList())
+            {
+                try
+                {
+                    dir.Delete(recursive: true);
+                    if (!dir.Name.EndsWith(".tmp", StringComparison.Ordinal))
+                    {
+                        removed++;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _log.Warn(Component, $"{Short(dir.Name)}: não foi possível apagar", ex);
+                }
+            }
+
+            _log.Info(Component, $"cache limpo: {removed} entradas apagadas");
+            return removed;
+        }
+    }
+
     /// <summary>Hashes em cache, do uso mais recente para o mais antigo.</summary>
     public IReadOnlyList<string> Entries()
     {

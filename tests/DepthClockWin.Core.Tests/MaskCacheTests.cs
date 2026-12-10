@@ -178,3 +178,28 @@ public sealed class ColorPngTests
         Assert.Equal(new byte[] { 0, 0, 0, 255, 255, 255, 0, 0, 128 }, row);
     }
 }
+
+public sealed class MaskCacheClearTests : IDisposable
+{
+    private readonly TempDir _dir = new();
+
+    public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public void Clear_ApagaTodasAsEntradas() // F3-50
+    {
+        var cache = new MaskCache(_dir.Path, new RecordingLog());
+        var meta = new DepthMeta { PipelineVersion = "v", ImageWidth = 4, ImageHeight = 4 };
+        cache.Save(new string('a', 64), meta, new GrayMap(4, 4));
+        cache.Save(new string('b', 64), meta, null);
+        Directory.CreateDirectory(Path.Combine(_dir.Path, new string('c', 64) + ".tmp"));
+
+        Assert.Equal(2, cache.Clear());
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir.Path));
+        Assert.Null(cache.TryGet(new string('a', 64), "v"));
+    }
+
+    [Fact]
+    public void Clear_SemPasta_NaoLanca() =>
+        Assert.Equal(0, new MaskCache(Path.Combine(_dir.Path, "nao-existe"), new RecordingLog()).Clear());
+}

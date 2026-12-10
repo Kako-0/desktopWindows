@@ -7,6 +7,8 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 
     public int Bottom => Y + Height;
 
+    public bool Contains(int x, int y) => x >= X && y >= Y && x < Right && y < Bottom;
+
     public bool Contains(PixelRect other) =>
         other.X >= X && other.Y >= Y && other.Right <= Right && other.Bottom <= Bottom;
 }
@@ -14,10 +16,12 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 /// <summary>
 /// Caixas do relógio em pixels físicos para um preset, escala e DPI (F1-13). Coordenadas das caixas
 /// da hora e da data são relativas ao canto superior esquerdo da caixa do relógio.
+/// A data acompanha a escala só até <see cref="MaxDateScale"/> (F3-05a); acima disso só a hora cresce.
 /// </summary>
 public sealed record ClockLayout(
     ClockPreset Preset,
     double PixelsPerDip,
+    double DatePixelsPerDip,
     int Width,
     int Height,
     PixelRect TimeBox,
@@ -25,9 +29,12 @@ public sealed record ClockLayout(
 {
     public const double BaseDpi = 96.0;
 
+    /// <summary>F3-05a: a data cresce no máximo até 110% do tamanho base do preset.</summary>
+    public const double MaxDateScale = 1.1;
+
     public float TimeFontSizePx => (float)(Preset.TimeFontSize * PixelsPerDip);
 
-    public float DateFontSizePx => (float)(Preset.DateFontSize * PixelsPerDip);
+    public float DateFontSizePx => (float)(Preset.DateFontSize * DatePixelsPerDip);
 
     public static ClockLayout Compute(ClockPreset preset, double scale, uint dpi)
     {
@@ -42,12 +49,13 @@ public sealed record ClockLayout(
         }
 
         var k = scale * dpi / BaseDpi;
+        var dateK = Math.Min(scale, MaxDateScale) * dpi / BaseDpi;
         int Px(double dips) => (int)Math.Round(dips * k, MidpointRounding.AwayFromZero);
 
         var padding = Px(preset.Padding);
         var contentWidth = Px(preset.ContentWidth);
-        var timeHeight = Px(preset.TimeLineHeight);
-        var dateHeight = Px(preset.DateLineHeight);
+        var timeHeight = Px(preset.TimeLineHeight * preset.TimeLines);
+        var dateHeight = (int)Math.Round(preset.DateLineHeight * dateK, MidpointRounding.AwayFromZero);
         var gap = Px(preset.Gap);
 
         PixelRect time, date;
@@ -64,6 +72,6 @@ public sealed record ClockLayout(
 
         var width = contentWidth + (2 * padding);
         var height = Math.Max(time.Bottom, date.Bottom) + padding;
-        return new ClockLayout(preset, k, width, height, time, date);
+        return new ClockLayout(preset, k, dateK, width, height, time, date);
     }
 }

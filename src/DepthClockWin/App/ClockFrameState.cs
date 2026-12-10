@@ -1,3 +1,4 @@
+using DepthClockWin.Core.Clock;
 using DepthClockWin.Core.Settings;
 using DepthClockWin.Depth;
 
@@ -47,7 +48,7 @@ public sealed record ClockFrameState
         };
 
         return wallpaperHash is not null && settings.Wallpapers.TryGetValue(wallpaperHash, out var saved) && saved.HasPosition
-            ? state with { X = saved.X!.Value, Y = saved.Y!.Value, Scale = saved.Scale, HasSavedPosition = true }
+            ? state with { X = saved.X!.Value, Y = saved.Y!.Value, Scale = ClockEditSession.ClampScale(saved.Scale), HasSavedPosition = true } // F3-05, F3-21
             : state;
     }
 }

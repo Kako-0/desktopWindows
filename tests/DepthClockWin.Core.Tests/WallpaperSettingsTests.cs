@@ -25,3 +25,42 @@ public sealed class WallpaperSettingsTests : IDisposable
         Assert.False(reloaded.HasPosition);
     }
 }
+
+public sealed class UserPositionTests : IDisposable
+{
+    private readonly TempDir _dir = new();
+
+    public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public void WithUserPosition_GravaPosicaoEscalaEFonte_MantemAviso() // F3-20
+    {
+        var path = _dir.File("settings.json");
+        var store = new SettingsStore(path, new RecordingLog());
+        store.Load();
+        store.Update(s => s with { Wallpapers = s.Wallpapers.SetItem("ab12", new WallpaperSettings { DepthNoticeShown = true }) });
+
+        store.Update(s => s.WithUserPosition("ab12", 0.125, 0.5, 1.35));
+        store.Update(s => s.WithUserPosition("cd34", 0.9, 0.1, 0.5));
+
+        var reloaded = new SettingsStore(path, new RecordingLog()).Load();
+        var a = reloaded.Wallpapers["ab12"];
+        Assert.Equal((0.125, 0.5, 1.35, PositionSource.User), (a.X, a.Y, a.Scale, a.Source));
+        Assert.True(a.DepthNoticeShown);
+        Assert.True(a.HasPosition);
+        Assert.Equal((0.9, 0.1), (reloaded.Wallpapers["cd34"].X, reloaded.Wallpapers["cd34"].Y));
+        Assert.Contains("\"source\": \"user\"", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void PresetCorEMonitor_SobrevivemAoRecarregar() // F3-32, F3-33, F3-41
+    {
+        var path = _dir.File("settings.json");
+        var store = new SettingsStore(path, new RecordingLog());
+        store.Load();
+        store.Update(s => s with { PresetId = "stacked", TextColor = TextColorMode.Dark, MonitorDevicePath = @"\\?\DISPLAY#DEL#1" });
+
+        var reloaded = new SettingsStore(path, new RecordingLog()).Load();
+        Assert.Equal(("stacked", TextColorMode.Dark, @"\\?\DISPLAY#DEL#1"), (reloaded.PresetId, reloaded.TextColor, reloaded.MonitorDevicePath));
+    }
+}

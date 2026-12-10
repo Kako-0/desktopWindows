@@ -22,6 +22,7 @@ public sealed class AppController
     private ClockFrameState _frame = new();
     private DepthState _depthState = DepthState.Initial;
     private Cutout? _cutout;
+    private string? _lastMonitor;
 
     public AppController(SettingsStore settings, ILog log) : this(settings, log, depth: null)
     {
@@ -43,6 +44,12 @@ public sealed class AppController
 
     public ClockFrameState Frame => Volatile.Read(ref _frame);
 
+    /// <summary>Configurações atuais (fonte única, F3-51).</summary>
+    public AppSettings Settings => _settings.Current;
+
+    /// <summary>Configurações gravadas. Disparado na thread que fez a mudança.</summary>
+    public event Action<AppSettings>? SettingsChanged;
+
     /// <summary>Novo estado publicado. Assinantes em outras threads devem despachar para a própria thread.</summary>
     public event Action<ClockFrameState>? FrameChanged;
 
@@ -53,6 +60,7 @@ public sealed class AppController
     public void Start()
     {
         var settings = _settings.Load();
+        _lastMonitor = settings.MonitorDevicePath;
         Republish();
         _log.Info(Component, $"iniciado; preset={settings.PresetId}, wallpapers salvos={settings.Wallpapers.Count}");
         SyncStartWithWindows(settings);
@@ -88,6 +96,52 @@ public sealed class AppController
         _log.Info(Component, $"iniciar com o Windows: {(enabled ? "ligado" : "desligado")}");
     }
 
+    /// <summary>F3-30/F3-32: preset global.</summary>
+    public void SetPreset(string presetId) =>
+        TryUpdate($"preset {presetId}", s => s with { PresetId = Core.Clock.ClockPresets.Get(presetId).Id });
+
+    /// <summary>F3-33: cor do texto global.</summary>
+    public void SetTextColor(TextColorMode mode) => TryUpdate($"cor do texto {mode}", s => s with { TextColor = mode });
+
+    /// <summary>F3-41: monitor alvo pelo device path (<c>null</c> = principal).</summary>
+    public void SetMonitor(string? devicePath) =>
+        TryUpdate($"monitor {devicePath ?? "principal"}", s => s with { MonitorDevicePath = string.IsNullOrEmpty(devicePath) ? null : devicePath });
+
+    /// <summary>F3-20: posição (relativa ao monitor, 0..1) e escala escolhidas no Modo Edição.</summary>
+    public bool SavePosition(string hash, double x, double y, double scale) =>
+        TryUpdate($"posição de {hash[..Math.Min(12, hash.Length)]}: ({x:F4}, {y:F4}), escala {scale:F2}",
+            s => s.WithUserPosition(hash, x, y, scale));
+
+    /// <summary>Mostra um aviso do Windows pela bandeja (pode ser chamado de qualquer thread).</summary>
+    public void Notify(string title, string text) => NotificationRequested?.Invoke(title, text);
+
+    /// <summary>F3-50: apaga o cache de máscaras e recalcula o wallpaper atual.</summary>
+    public void ClearMaskCache(Action<int>? done = null)
+    {
+        if (_depth is null)
+        {
+            done?.Invoke(0);
+            return;
+        }
+
+        _depth.RequestClearCache(done);
+    }
+
+    private bool TryUpdate(string what, Func<AppSettings, AppSettings> change)
+    {
+        try
+        {
+            _settings.Update(change);
+            _log.Info(Component, $"configuração: {what}");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Error(Component, $"não foi possível gravar a configuração ({what})", ex);
+            return false;
+        }
+    }
+
     // O registro só muda por ação do usuário (menu). Na inicialização, o settings passa a refletir o
     // registro, para não registrar sozinho um exe de desenvolvimento ou de uma pasta antiga.
     private void SyncStartWithWindows(AppSettings settings)
@@ -99,7 +153,19 @@ public sealed class AppController
         }
     }
 
-    private void OnSettingsChanged(AppSettings settings) => Republish();
+    private void OnSettingsChanged(AppSettings settings)
+    {
+        // F3-42: outro monitor → resolve o wallpaper dele (e a posição salva para o hash dele).
+        var monitorChanged = !string.Equals(Interlocked.Exchange(ref _lastMonitor, settings.MonitorDevicePath),
+            settings.MonitorDevicePath, StringComparison.OrdinalIgnoreCase);
+        Republish();
+        if (monitorChanged)
+        {
+            RefreshWallpaper("monitor alvo mudou");
+        }
+
+        SettingsChanged?.Invoke(settings);
+    }
 
     private void OnDepthChanged(DepthState state)
     {

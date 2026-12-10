@@ -25,6 +25,21 @@ public sealed record AppSettings
         ImmutableDictionary<string, WallpaperSettings>.Empty;
 
     public static AppSettings Defaults { get; } = new();
+
+    /// <summary>
+    /// F3-20: grava a posição escolhida pelo usuário (relativa ao monitor, 0..1) e a escala na entrada do
+    /// wallpaper, com <c>source = "user"</c>. Os demais campos da entrada (aviso já mostrado) são mantidos.
+    /// </summary>
+    public AppSettings WithUserPosition(string hash, double x, double y, double scale) => this with
+    {
+        Wallpapers = Wallpapers.SetItem(hash, (Wallpapers.GetValueOrDefault(hash) ?? new WallpaperSettings()) with
+        {
+            X = Math.Clamp(x, 0, 1),
+            Y = Math.Clamp(y, 0, 1),
+            Scale = scale,
+            Source = PositionSource.User,
+        }),
+    };
 }
 
 public sealed record WallpaperSettings

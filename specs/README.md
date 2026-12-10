@@ -32,6 +32,7 @@ Estas specs consolidam o [plan.md](../plan.md), as decisões do grill de 2026-12
 * DirectML/GPU.
 * Segundos, clima, bateria e outros widgets.
 * Um relógio por monitor.
+* Tamanho da data independente do da hora (fica para o próximo MVP). Na v1 a data acompanha a escala do relógio só até 110% ([F3-05a](04-fase3-edicao.md)).
 
 ## Convenções
 

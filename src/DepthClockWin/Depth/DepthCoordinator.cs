@@ -30,10 +30,12 @@ internal sealed class DepthCoordinator : IDisposable
     private readonly Thread _worker;
     private readonly AutoResetEvent _wake = new(false);
     private readonly ConcurrentQueue<InferenceResult> _results = new();
+    private readonly WallpaperWatcher? _watcher;
 
     private volatile bool _stopping;
     private int _refreshRequested;
     private int _forceRequested;
+    private int _clearRequested;
     private string _refreshReason = "";
     private CutoutKey? _cutoutRequested;
     private volatile CutoutKey? _cutoutAccepted;
@@ -50,7 +52,8 @@ internal sealed class DepthCoordinator : IDisposable
         _cache = cache;
         _settings = settings;
         _log = log;
-        _resolve = resolve ?? WallpaperSource.Resolve;
+        _resolve = resolve ?? (() => WallpaperSource.Resolve(settings.Current.MonitorDevicePath)); // F3-42
+        _watcher = resolve is null ? new WallpaperWatcher(log, OnWallpaperFolderChanged) : null;
         _worker = new Thread(WorkLoop) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "DepthClockWin.Depth" };
     }
 
@@ -68,7 +71,11 @@ internal sealed class DepthCoordinator : IDisposable
     /// <summary>F2-41: o efeito foi desligado e o aviso deste wallpaper ainda não tinha sido mostrado.</summary>
     public event Action<DepthOffReason>? NoticeRequested;
 
-    public void Start() => _worker.Start();
+    public void Start()
+    {
+        _worker.Start();
+        _watcher?.Start();
+    }
 
     /// <summary>
     /// Pede uma nova verificação do wallpaper (F2-02). Sem <paramref name="force"/>, nada acontece se o
@@ -86,6 +93,19 @@ internal sealed class DepthCoordinator : IDisposable
         _wake.Set();
     }
 
+    /// <summary>
+    /// F3-50: apaga o cache de máscaras (na thread de trabalho, sem disputar com uma gravação) e recalcula
+    /// o wallpaper atual. <paramref name="done"/> recebe quantas entradas foram apagadas.
+    /// </summary>
+    public void RequestClearCache(Action<int>? done = null)
+    {
+        Volatile.Write(ref _clearDone, done);
+        Interlocked.Exchange(ref _clearRequested, 1);
+        _wake.Set();
+    }
+
+    private Action<int>? _clearDone;
+
     /// <summary>Pede o recorte para <paramref name="key"/> (F2-51). Pedidos repetidos da mesma chave são ignorados.</summary>
     public void RequestCutout(CutoutKey key)
     {
@@ -97,6 +117,23 @@ internal sealed class DepthCoordinator : IDisposable
         _cutoutAccepted = key;
         Interlocked.Exchange(ref _cutoutRequested, key);
         _wake.Set();
+    }
+
+    // Chamado numa thread do pool; pode chegar durante o Dispose.
+    private void OnWallpaperFolderChanged(string reason)
+    {
+        if (_stopping)
+        {
+            return;
+        }
+
+        try
+        {
+            RequestRefresh(reason);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     // ---------------- Thread de trabalho ----------------
@@ -114,6 +151,11 @@ internal sealed class DepthCoordinator : IDisposable
             while (_results.TryDequeue(out var result))
             {
                 Guard("resultado da inferência", () => HandleInferenceResult(result));
+            }
+
+            if (Interlocked.Exchange(ref _clearRequested, 0) == 1)
+            {
+                Guard("limpeza do cache", ClearCache);
             }
 
             if (Interlocked.Exchange(ref _refreshRequested, 0) == 1)
@@ -142,6 +184,15 @@ internal sealed class DepthCoordinator : IDisposable
         {
             _log.Error(Component, $"erro em {what}", ex);
         }
+    }
+
+    private void ClearCache()
+    {
+        CancelInflight();
+        var removed = _cache.Clear();
+        _log.Info(Component, $"cache de máscaras limpo a pedido do usuário ({removed} entradas)");
+        Interlocked.Exchange(ref _clearDone, null)?.Invoke(removed);
+        RequestRefresh("cache limpo", force: true);
     }
 
     private void Refresh(bool force, string reason)
@@ -485,6 +536,7 @@ internal sealed class DepthCoordinator : IDisposable
         }
 
         _stopping = true;
+        _watcher?.Dispose();
         _wake.Set();
         if (_worker.IsAlive && !_worker.Join(TimeSpan.FromSeconds(2)))
         {
