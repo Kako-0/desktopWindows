@@ -63,4 +63,24 @@ public sealed class UserPositionTests : IDisposable
         var reloaded = new SettingsStore(path, new RecordingLog()).Load();
         Assert.Equal(("stacked", TextColorMode.Dark, @"\\?\DISPLAY#DEL#1"), (reloaded.PresetId, reloaded.TextColor, reloaded.MonitorDevicePath));
     }
+
+    [Fact]
+    public void PresetPorWallpaper_SobreviveAoRecarregarECaiNoGlobal() // F3-32
+    {
+        var path = _dir.File("settings.json");
+        var store = new SettingsStore(path, new RecordingLog());
+        store.Load();
+        store.Update(s => s.WithUserPosition("ab12", 0.1, 0.2, 1.5));
+        store.Update(s => s.WithWallpaperPreset("ab12", "compact"));
+        store.Update(s => s.WithWallpaperPreset("cd34", "stacked"));
+
+        var reloaded = new SettingsStore(path, new RecordingLog()).Load();
+        Assert.Equal("compact", reloaded.PresetFor("ab12"));
+        Assert.Equal("stacked", reloaded.PresetFor("cd34"));
+        Assert.Equal(AppSettings.DefaultPresetId, reloaded.PresetFor("ef56"));
+        Assert.Equal(AppSettings.DefaultPresetId, reloaded.PresetFor(null));
+        var a = reloaded.Wallpapers["ab12"];
+        Assert.Equal((0.1, 0.2, 1.5), (a.X!.Value, a.Y!.Value, a.Scale));
+        Assert.False(reloaded.Wallpapers["cd34"].HasPosition);
+    }
 }

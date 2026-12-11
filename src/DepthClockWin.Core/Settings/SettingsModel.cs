@@ -14,6 +14,7 @@ public sealed record AppSettings
     /// <summary>Monitor alvo; <c>null</c> = monitor principal.</summary>
     public string? MonitorDevicePath { get; init; }
 
+    /// <summary>Preset padrão: vale para wallpapers sem preset próprio (<see cref="WallpaperSettings.PresetId"/>).</summary>
     public string PresetId { get; init; } = DefaultPresetId;
 
     public TextColorMode TextColor { get; init; } = TextColorMode.Auto;
@@ -25,6 +26,21 @@ public sealed record AppSettings
         ImmutableDictionary<string, WallpaperSettings>.Empty;
 
     public static AppSettings Defaults { get; } = new();
+
+    /// <summary>F3-32: preset do wallpaper <paramref name="hash"/>; sem preset próprio (ou sem hash), o global.</summary>
+    public string PresetFor(string? hash) =>
+        hash is not null && Wallpapers.TryGetValue(hash, out var saved) && !string.IsNullOrWhiteSpace(saved.PresetId)
+            ? saved.PresetId
+            : PresetId;
+
+    /// <summary>F3-32: grava o preset na entrada do wallpaper, mantendo os demais campos.</summary>
+    public AppSettings WithWallpaperPreset(string hash, string presetId) => this with
+    {
+        Wallpapers = Wallpapers.SetItem(hash, (Wallpapers.GetValueOrDefault(hash) ?? new WallpaperSettings()) with
+        {
+            PresetId = presetId,
+        }),
+    };
 
     /// <summary>
     /// F3-20: grava a posição escolhida pelo usuário (relativa ao monitor, 0..1) e a escala na entrada do
@@ -55,6 +71,9 @@ public sealed record WallpaperSettings
 
     public double Scale { get; init; } = 1.0;
 
+    /// <summary>F3-32: preset deste wallpaper; <c>null</c> = usa o global (<see cref="AppSettings.PresetId"/>).</summary>
+    public string? PresetId { get; init; }
+
     /// <summary>Há posição salva (<see cref="X"/> e <see cref="Y"/> preenchidos).</summary>
     [JsonIgnore]
     public bool HasPosition => X is not null && Y is not null;
@@ -67,6 +86,7 @@ public sealed record WallpaperSettings
         (X is null || (double.IsFinite(X.Value) && X is >= 0 and <= 1)) &&
         (Y is null || (double.IsFinite(Y.Value) && Y is >= 0 and <= 1)) &&
         double.IsFinite(Scale) && Scale > 0 &&
+        (PresetId is null || !string.IsNullOrWhiteSpace(PresetId)) &&
         Enum.IsDefined(Source);
 }
 

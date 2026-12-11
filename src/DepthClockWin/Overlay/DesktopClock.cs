@@ -741,8 +741,9 @@ internal sealed class DesktopClock : IDisposable
         var settings = _controller.Settings;
         var startup = _controller.StartWithWindows;
 
+        var currentPreset = _controller.CurrentPresetId;
         var presets = ClockPresets.All
-            .Select(p => (TrayMenuItem?)new TrayMenuItem(p.Id, () => _controller.SetPreset(p.Id), Checked: p.Id == settings.PresetId))
+            .Select(p => (TrayMenuItem?)new TrayMenuItem(p.Id, () => _controller.SetPreset(p.Id), Checked: p.Id == currentPreset))
             .ToList();
 
         TrayMenuItem Color(string text, TextColorMode mode) =>

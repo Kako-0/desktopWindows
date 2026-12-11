@@ -76,7 +76,7 @@
 
   No `stacked`, a caixa da hora (oclusão) cobre as duas linhas.
 * **F3-31** Os presets DEVEM usar só fontes que vêm com o Windows 11.
-* **F3-32** O preset é global (vale para todos os wallpapers).
+* **F3-32** O preset é salvo por wallpaper (campo `presetId` da entrada do hash), como a posição e a escala. Wallpaper sem preset próprio usa o preset global (`presetId` da raiz), que só muda quando o wallpaper ainda não foi resolvido.
 * **F3-33** Cor do texto: **Automática** / **Clara** / **Escura**, global. Antes da Fase 4, "Automática" equivale a "Clara".
   * Clara = texto branco com sombra escura; Escura = texto quase preto com sombra clara.
 

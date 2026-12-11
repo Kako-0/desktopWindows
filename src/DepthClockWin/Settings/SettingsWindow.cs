@@ -52,6 +52,7 @@ internal sealed class SettingsWindow
         _window.Closed += (_, _) =>
         {
             _controller.SettingsChanged -= OnSettingsChanged;
+            _controller.FrameChanged -= OnFrameChanged;
             Closed?.Invoke();
         };
         _window.Activated += (_, e) =>
@@ -63,6 +64,7 @@ internal sealed class SettingsWindow
         };
 
         _controller.SettingsChanged += OnSettingsChanged;
+        _controller.FrameChanged += OnFrameChanged; // F3-32: outro wallpaper pode ter outro preset
         Sync(_controller.Settings, refreshMonitors: true);
         Resize(880, 780);
     }
@@ -95,7 +97,7 @@ internal sealed class SettingsWindow
             };
             button.Checked += (_, _) =>
             {
-                if (!_syncing && _controller.Settings.PresetId != preset.Id)
+                if (!_syncing && _controller.CurrentPresetId != preset.Id)
                 {
                     _controller.SetPreset(preset.Id);
                 }
@@ -255,15 +257,33 @@ internal sealed class SettingsWindow
     private void OnSettingsChanged(AppSettings settings) =>
         _dispatcher.TryEnqueue(() => Sync(settings));
 
+    private void OnFrameChanged(ClockFrameState frame) =>
+        _dispatcher.TryEnqueue(SyncPreset);
+
+    private void SyncPreset()
+    {
+        var wasSyncing = _syncing;
+        _syncing = true;
+        try
+        {
+            var current = ClockPresets.Get(_controller.CurrentPresetId).Id;
+            foreach (var button in _presetButtons)
+            {
+                button.IsChecked = (string)button.Tag == current;
+            }
+        }
+        finally
+        {
+            _syncing = wasSyncing;
+        }
+    }
+
     private void Sync(AppSettings settings, bool refreshMonitors = false)
     {
         _syncing = true;
         try
         {
-            foreach (var button in _presetButtons)
-            {
-                button.IsChecked = (string)button.Tag == ClockPresets.Get(settings.PresetId).Id;
-            }
+            SyncPreset();
 
             _colors.SelectedIndex = (int)settings.TextColor;
             _startup.IsOn = _controller.StartWithWindows;

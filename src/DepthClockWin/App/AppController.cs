@@ -96,9 +96,25 @@ public sealed class AppController
         _log.Info(Component, $"iniciar com o Windows: {(enabled ? "ligado" : "desligado")}");
     }
 
-    /// <summary>F3-30/F3-32: preset global.</summary>
-    public void SetPreset(string presetId) =>
-        TryUpdate($"preset {presetId}", s => s with { PresetId = Core.Clock.ClockPresets.Get(presetId).Id });
+    /// <summary>F3-30: preset em uso no wallpaper atual (o próprio dele ou o global).</summary>
+    public string CurrentPresetId => Frame.PresetId;
+
+    /// <summary>
+    /// F3-32: preset do wallpaper atual. Antes de o wallpaper ser resolvido (sem hash), muda o global,
+    /// que vale para os wallpapers sem preset próprio.
+    /// </summary>
+    public void SetPreset(string presetId)
+    {
+        var id = Core.Clock.ClockPresets.Get(presetId).Id;
+        var hash = Frame.WallpaperHash;
+        if (hash is null)
+        {
+            TryUpdate($"preset global {id}", s => s with { PresetId = id });
+            return;
+        }
+
+        TryUpdate($"preset de {hash[..Math.Min(12, hash.Length)]}: {id}", s => s.WithWallpaperPreset(hash, id));
+    }
 
     /// <summary>F3-33: cor do texto global.</summary>
     public void SetTextColor(TextColorMode mode) => TryUpdate($"cor do texto {mode}", s => s with { TextColor = mode });

@@ -43,7 +43,7 @@ public sealed record ClockFrameState
         {
             MonitorDevicePath = settings.MonitorDevicePath,
             WallpaperHash = wallpaperHash,
-            PresetId = settings.PresetId,
+            PresetId = settings.PresetFor(wallpaperHash), // F3-32
             TextColor = settings.TextColor,
         };
 
