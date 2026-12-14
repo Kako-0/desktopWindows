@@ -38,6 +38,9 @@ public sealed record DepthState
 
     public DepthOffReason? OffReason { get; init; }
 
+    /// <summary>A máscara veio do cache (NF-06 mede o efeito só nesse caso).</summary>
+    public bool FromCache { get; init; }
+
     /// <summary>F2-42: texto do estado para o tooltip da bandeja.</summary>
     public string? TrayText => Status switch
     {

@@ -37,7 +37,7 @@
 * **F1-30** Antes de cada redesenho, DEVE consultar se o desktop do monitor alvo está coberto:
   * `SHQueryUserNotificationState` retornando `QUNS_BUSY`, `QUNS_RUNNING_D3D_FULL_SCREEN` ou `QUNS_PRESENTATION_MODE`; **ou**
   * a janela em primeiro plano cobre o monitor alvo inteiro.
-* **F1-31** Se coberto, DEVE pular o redesenho e marcar o quadro como desatualizado.
+* **F1-31** Se coberto, DEVE pular o redesenho e marcar o quadro como desatualizado. Exceção: o **primeiro quadro** depois que o app inicia é desenhado mesmo coberto (e continua marcado como desatualizado). Assim a janela não fica vazia e a inicialização do Direct2D não cai no momento em que o desktop aparece (NF-06).
 * **F1-32** Quando o desktop voltar a ficar visível (`EVENT_SYSTEM_FOREGROUND` ou fim do estado ocupado), DEVE redesenhar imediatamente se o quadro estiver desatualizado.
 * **F1-33** Com a sessão bloqueada ou o monitor desligado, DEVE pular o redesenho do mesmo jeito.
 
@@ -45,7 +45,7 @@
 
 * **F1-40** DEVE mostrar um ícone na bandeja com tooltip "DepthClockWin" + estado.
 * **F1-41** Menu de contexto da Fase 1: **Iniciar com o Windows** (marcável), **Sair**. Os itens das fases seguintes são acrescentados depois.
-* **F1-42** "Iniciar com o Windows" DEVE criar/remover o valor em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` apontando para o exe atual.
+* **F1-42** "Iniciar com o Windows" DEVE criar/remover o valor em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` apontando para o exe atual, com o argumento `--autostart`, que só serve para o log identificar a inicialização no logon (NF-06). Um valor antigo, sem o argumento, continua contando como ligado.
 * **F1-43** DEVE permitir uma única instância (mutex nomeado); a segunda instância apenas sai.
 
 ### Multi-monitor (base)

@@ -122,3 +122,42 @@ public sealed class BelowNormalTaskSchedulerTests
         Assert.InRange(threads.Count, 1, 3);
     }
 }
+
+public sealed class TranscodedWallpaperTests // F2-06
+{
+    private const string Original = @"J:\backup_pc\win\Saved Pictures\mountains_4k.jpg";
+
+    private static byte[] Cache(string path, int padding = 40)
+    {
+        var header = new byte[Depth.TranscodedWallpaper.PathOffset];
+        BitConverter.GetBytes(1956982).CopyTo(header, 4); // tamanho do original
+        BitConverter.GetBytes(3840).CopyTo(header, 8);
+        BitConverter.GetBytes(2160).CopyTo(header, 12);
+        return [.. header, .. System.Text.Encoding.Unicode.GetBytes(path), .. new byte[padding]];
+    }
+
+    [Fact]
+    public void LeOCaminhoDoOriginal() =>
+        Assert.Equal(Original, Depth.TranscodedWallpaper.SourcePath(Cache(Original)));
+
+    [Fact]
+    public void CasaSemDiferenciarMaiusculas() =>
+        Assert.True(Depth.TranscodedWallpaper.Matches(Cache(Original), Original.ToUpperInvariant()));
+
+    [Fact]
+    public void OutroWallpaper_NaoCasa() =>
+        Assert.False(Depth.TranscodedWallpaper.Matches(Cache(Original), @"C:\Wallpapers\outro.jpg"));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(new byte[] { 1, 2, 3 })]
+    public void ValorInvalido_NaoCasa(byte[]? cache)
+    {
+        Assert.Null(Depth.TranscodedWallpaper.SourcePath(cache));
+        Assert.False(Depth.TranscodedWallpaper.Matches(cache, Original));
+    }
+
+    [Fact]
+    public void CaminhoVazio_NaoCasa() =>
+        Assert.False(Depth.TranscodedWallpaper.Matches(Cache(""), ""));
+}

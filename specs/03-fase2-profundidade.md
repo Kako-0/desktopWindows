@@ -12,6 +12,10 @@
 * **F2-03** DEVE calcular o SHA-256 do **conteúdo** do arquivo (o caminho pode continuar o mesmo com outra imagem).
 * **F2-04** Se o modo de ajuste não for **Preencher**, DEVE desligar o efeito (motivo `fit-mode-unsupported`) e seguir para F2-40.
 * **F2-05** Se a imagem não puder ser lida (arquivo ausente, formato não suportado), DEVE desligar o efeito com o motivo `wallpaper-unreadable`, sem aviso toast, só no log e no tooltip.
+* **F2-06** Se o arquivo original não existir mais (drive removido, arquivo apagado ou movido), DEVE usar a cópia que o Windows guarda do wallpaper em uso, `%APPDATA%\Microsoft\Windows\Themes\TranscodedWallpaper`, antes de cair em F2-05. É essa cópia que o desktop continua mostrando.
+  * Só vale se a cópia for **deste** wallpaper. O valor binário `HKCU\Control Panel\Desktop\TranscodedImageCache` guarda o caminho do original (UTF-16, a partir do byte 24). Ele DEVE ser igual, sem diferenciar maiúsculas, ao caminho que o `IDesktopWallpaper` informa para o monitor alvo. Com wallpapers diferentes por monitor, o Windows usa outros arquivos (`Transcoded_NNN`), e o app não os usa.
+  * O hash (F2-03), o recorte e a prévia do Modo Edição passam a vir da cópia. Como o conteúdo da cópia é outro, o hash muda: a posição salva para o arquivo original não é reaproveitada.
+  * O log DEVE dizer que a cópia está em uso, com o caminho original ausente.
 
 ### Mapeamento Preencher (Fill)
 

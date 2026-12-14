@@ -41,6 +41,8 @@ internal sealed class DesktopClock : IDisposable
     public const uint WmAppOpenEditor = Win32.WM_APP + 4;
 
     private static DesktopClock? s_instance;
+    private static bool s_startupReportedInProcess;
+    private static bool s_effectReportedInProcess;
 
     private readonly AppController _controller;
     private readonly ILog _log;
@@ -68,7 +70,6 @@ internal sealed class DesktopClock : IDisposable
     private bool _stopping;
     private bool _retryLogged;
     private bool _firstFramePresented;
-    private bool _firstCutoutPresented;
     private PixelRect? _placed;
     private Cutout? _lastCutout;
     private IReadOnlyList<DisplayMonitor>? _monitors;
@@ -161,6 +162,7 @@ internal sealed class DesktopClock : IDisposable
                 return 0;
 
             case WmAppFrame:
+                ReportEffectReady();
                 _tray?.SetDetail(_controller.Frame.Depth.TrayText); // F2-42
                 _editor?.UpdateDepth(_controller.Frame.Depth, _controller.Frame.WallpaperHash);
                 Redraw("estado novo");
@@ -506,9 +508,15 @@ internal sealed class DesktopClock : IDisposable
             var (layout, rect, monitor) = ComputePlacement();
             layout = precomputed ?? layout;
 
-            // F1-30/F1-31: desktop coberto → pula e marca o quadro como desatualizado.
+            // F2-51: o recorte é pedido mesmo com o desktop coberto (roda em background e fica pronto para
+            // quando o desktop aparecer).
+            var cutout = CurrentCutout(rect, monitor);
+
+            // F1-30/F1-31: desktop coberto → pula e marca o quadro como desatualizado. Exceção: o primeiro
+            // quadro é desenhado mesmo assim, para a janela não ficar vazia nem pagar a inicialização do
+            // Direct2D no momento em que o desktop aparece.
             var (covered, why) = _detector.Check(monitor);
-            if (covered)
+            if (covered && _firstFramePresented)
             {
                 if (!_stale || reason == "minuto")
                 {
@@ -526,7 +534,6 @@ internal sealed class DesktopClock : IDisposable
                 _placed = rect;
             }
 
-            var cutout = CurrentCutout(rect, monitor);
             var watch = Stopwatch.StartNew();
             var now = DateTime.Now;
             var tone = ToneOf(_controller.Frame.TextColor);
@@ -543,35 +550,30 @@ internal sealed class DesktopClock : IDisposable
             }
 
             watch.Stop();
-            if (_stale)
+            if (covered)
             {
-                _log.Info(Component, $"desktop visível de novo; quadro atualizado ({reason})");
+                // Primeiro quadro desenhado por baixo de uma janela: continua desatualizado (F1-32 redesenha).
+                _log.Info(Component, $"primeiro quadro desenhado com o desktop coberto ({why})");
+                _stale = true;
+                ArmStalePoll();
             }
-
-            _stale = false;
-            Win32.KillTimer(_host!.Handle, TimerStalePoll);
-
-            if (cutout is not null && !_firstCutoutPresented)
+            else
             {
-                _firstCutoutPresented = true;
-                _log.Info(Component, $"efeito de profundidade visível {SinceProcessStart().TotalMilliseconds:F0} ms após o início do processo (NF-06)");
+                if (_stale)
+                {
+                    _log.Info(Component, $"desktop visível de novo; quadro atualizado ({reason})");
+                }
+
+                _stale = false;
+                Win32.KillTimer(_host!.Handle, TimerStalePoll);
             }
 
             // O primeiro quadro inclui a inicialização do Direct2D e das fontes; não entra no orçamento.
             if (!_firstFramePresented)
             {
                 _firstFramePresented = true;
-                var sinceStart = SinceProcessStart();
-                var text = $"primeiro quadro em {watch.Elapsed.TotalMilliseconds:F0} ms; relógio visível {sinceStart.TotalMilliseconds:F0} ms após o início do processo (NF-06)";
-                if (sinceStart > ResourceLimits.StartupToClock)
-                {
-                    _log.Warn(Component, text);
-                }
-                else
-                {
-                    _log.Info(Component, text);
-                }
-
+                _log.Info(Component, $"primeiro quadro desenhado em {watch.Elapsed.TotalMilliseconds:F0} ms");
+                ReportStartup(covered ? "desenhado por baixo da janela em primeiro plano" : "visível na tela");
                 return;
             }
 
@@ -655,6 +657,55 @@ internal sealed class DesktopClock : IDisposable
     {
         using var process = Process.GetCurrentProcess();
         return DateTime.Now - process.StartTime;
+    }
+
+    /// <summary>
+    /// NF-06: relógio pronto = primeiro quadro desenhado (com o desktop visível ou não; o tempo esperando o
+    /// desktop aparecer não é do app). Registra uma vez por processo.
+    /// </summary>
+    private void ReportStartup(string how)
+    {
+        if (s_startupReportedInProcess)
+        {
+            return;
+        }
+
+        s_startupReportedInProcess = true;
+        LogAgainstStartupLimit($"relógio pronto {SinceProcessStart().TotalMilliseconds:F0} ms após o início do processo ({how}) (NF-06)");
+    }
+
+    /// <summary>NF-06: efeito pronto = recorte da caixa do relógio disponível para o overlay.</summary>
+    private void ReportEffectReady()
+    {
+        var frame = _controller.Frame;
+        if (s_effectReportedInProcess || frame.Cutout is null)
+        {
+            return;
+        }
+
+        s_effectReportedInProcess = true;
+        var text = $"efeito de profundidade pronto {SinceProcessStart().TotalMilliseconds:F0} ms após o início do processo";
+        if (frame.Depth.FromCache)
+        {
+            LogAgainstStartupLimit($"{text} (máscara do cache) (NF-06)");
+        }
+        else
+        {
+            _log.Info(Component, $"{text} (máscara calculada agora; o NF-06 só vale com cache hit)");
+        }
+    }
+
+    private void LogAgainstStartupLimit(string text)
+    {
+        // Só a primeira vez no processo conta: um relógio recriado (NF-11) não é inicialização.
+        if (SinceProcessStart() > ResourceLimits.StartupToClock)
+        {
+            _log.Warn(Component, $"{text}; meta < {ResourceLimits.StartupToClock.TotalSeconds:F0} s");
+        }
+        else
+        {
+            _log.Info(Component, text);
+        }
     }
 
     /// <summary>

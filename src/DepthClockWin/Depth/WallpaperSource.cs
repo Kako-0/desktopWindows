@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using DepthClockWin.Core.Clock;
+using DepthClockWin.Core.Depth;
 using DepthClockWin.Native;
 
 namespace DepthClockWin.Depth;
@@ -8,6 +9,8 @@ namespace DepthClockWin.Depth;
 /// <summary>
 /// Estado do wallpaper do monitor alvo num instante (F2-01, F2-02). Dois snapshots iguais significam
 /// "nada mudou" na verificação periódica: mesmo arquivo (data + tamanho), modo de ajuste e monitor.
+/// <see cref="Path"/> é o arquivo que o app lê; com a cópia do Windows em uso (F2-06), o original
+/// ausente fica em <see cref="MissingOriginal"/>.
 /// </summary>
 internal sealed record WallpaperSnapshot(
     string? MonitorId,
@@ -16,7 +19,8 @@ internal sealed record WallpaperSnapshot(
     string Path,
     DesktopWallpaperPosition Position,
     DateTime LastWriteUtc,
-    long Length)
+    long Length,
+    string? MissingOriginal = null)
 {
     public bool FileExists => Length >= 0;
 }
@@ -39,13 +43,47 @@ internal static class WallpaperSource
             var position = wallpaper.GetPosition();
 
             var info = path.Length > 0 ? new FileInfo(path) : null;
-            return info is { Exists: true }
-                ? new WallpaperSnapshot(monitorId, target.Width, target.Height, path, position, info.LastWriteTimeUtc, info.Length)
-                : new WallpaperSnapshot(monitorId, target.Width, target.Height, path, position, default, -1);
+            if (info is { Exists: true })
+            {
+                return new WallpaperSnapshot(monitorId, target.Width, target.Height, path, position, info.LastWriteTimeUtc, info.Length);
+            }
+
+            // F2-06: o original sumiu, mas o desktop continua mostrando a cópia do Windows.
+            if (TranscodedCopyOf(path) is { } copy)
+            {
+                return new WallpaperSnapshot(monitorId, target.Width, target.Height, copy.FullName, position,
+                    copy.LastWriteTimeUtc, copy.Length, MissingOriginal: path);
+            }
+
+            return new WallpaperSnapshot(monitorId, target.Width, target.Height, path, position, default, -1);
         }
         finally
         {
             Marshal.ReleaseComObject(wallpaper);
+        }
+    }
+
+    /// <summary>
+    /// F2-06: <c>Themes\TranscodedWallpaper</c>, se o <c>TranscodedImageCache</c> do registro disser que ela é
+    /// a cópia de <paramref name="originalPath"/>; senão <c>null</c>.
+    /// </summary>
+    private static FileInfo? TranscodedCopyOf(string originalPath)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop");
+            if (!TranscodedWallpaper.Matches(key?.GetValue("TranscodedImageCache") as byte[], originalPath))
+            {
+                return null;
+            }
+
+            var copy = new FileInfo(System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes", "TranscodedWallpaper"));
+            return copy is { Exists: true, Length: > 0 } ? copy : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
         }
     }
 

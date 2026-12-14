@@ -15,6 +15,8 @@
     <SelfContained>true</SelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- NF-40: publish pré-compilado (ReadyToRun) para a inicialização não depender do JIT (NF-06, NF-07). -->
+    <PublishReadyToRun>true</PublishReadyToRun>
     <Version>0.3.0</Version>
 
     <!-- WinUI 3 sem XAML (a janela é montada em código), sem pacote MSIX e sem depender do runtime instalado (NF-42). -->

@@ -36,6 +36,7 @@ internal static class Program
         var dumpLayers = args.Contains("--dump-layers", StringComparer.OrdinalIgnoreCase);
         var openEditor = args.Contains("--edit", StringComparer.OrdinalIgnoreCase);
         var openSettings = args.Contains("--open-settings", StringComparer.OrdinalIgnoreCase);
+        var autostart = args.Contains(Tray.StartupRegistration.AutostartArgument, StringComparer.OrdinalIgnoreCase);
         var paths = AppPaths.Default();
         using var log = new FileLog(paths.LogsDirectory);
 
@@ -86,6 +87,10 @@ internal static class Program
             log.Warn("Overlay", $"{window.GetType().Name} ficou {busy.TotalMilliseconds:F0} ms na mensagem 0x{msg:X} (limite {ResourceLimits.OverlayBlock.TotalMilliseconds:F0} ms)");
 
         log.Info("App", $"DepthClockWin iniciando; Windows {Environment.OSVersion.Version}; dados em {paths.DataRoot}{(probe ? "; modo probe" : "")}{(dumpLayers ? "; salvando camadas" : "")}");
+        if (autostart)
+        {
+            log.Info("App", $"iniciado com o Windows (F1-42): {LogonTiming()}");
+        }
 
         var settings = new SettingsStore(paths.SettingsFile, log);
         var pipeline = new DepthPipeline(paths, DepthThresholds.Default);
@@ -120,6 +125,48 @@ internal static class Program
 
         log.Info("App", exitCode == 0 ? "encerrado" : $"encerrado com erro (código {exitCode})");
         return exitCode;
+    }
+
+    /// <summary>
+    /// NF-06 no logon: quanto o Windows levou para abrir o app, contado do boot e do início do Explorer
+    /// (que cria o desktop e abre os programas do <c>Run</c>). O tempo do próprio app vem depois, nas
+    /// linhas "relógio pronto" e "efeito pronto".
+    /// </summary>
+    private static string LogonTiming()
+    {
+        try
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            var started = self.StartTime;
+            var boot = DateTime.Now - TimeSpan.FromMilliseconds(Environment.TickCount64);
+            var text = $"processo aberto {(started - boot).TotalSeconds:F1} s depois do boot";
+
+            DateTime? explorer = null;
+            foreach (var process in System.Diagnostics.Process.GetProcessesByName("explorer"))
+            {
+                using (process)
+                {
+                    try
+                    {
+                        if (process.SessionId == self.SessionId && (explorer is null || process.StartTime < explorer))
+                        {
+                            explorer = process.StartTime;
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                    }
+                }
+            }
+
+            return explorer is { } e && e <= started
+                ? $"{text}, {(started - e).TotalSeconds:F1} s depois de o Explorer iniciar"
+                : text;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return "tempos indisponíveis";
+        }
     }
 
     /// <summary>

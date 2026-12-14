@@ -243,6 +243,10 @@ internal sealed class DepthCoordinator : IDisposable
         _lastSnapshot = snap;
         _log.Info(Component,
             $"wallpaper ({reason}): \"{snap.Path}\", ajuste {snap.Position}, monitor {snap.MonitorWidth}x{snap.MonitorHeight}");
+        if (snap.MissingOriginal is { } original)
+        {
+            _log.Info(Component, $"o arquivo original \"{original}\" não existe mais; usando a cópia que o Windows guarda (F2-06)");
+        }
 
         if (!snap.FileExists)
         {
@@ -283,7 +287,7 @@ internal sealed class DepthCoordinator : IDisposable
             if (!entry.HasMask || mask is not null)
             {
                 _log.Info(Component, $"{Short(hash)}: cache hit");
-                Finish(hash, snap, entry.Meta, mask);
+                Finish(hash, snap, entry.Meta, mask, fromCache: true);
                 return;
             }
         }
@@ -310,7 +314,7 @@ internal sealed class DepthCoordinator : IDisposable
         }
     }
 
-    private void Finish(string hash, WallpaperSnapshot snap, DepthMeta meta, GrayMap? mask)
+    private void Finish(string hash, WallpaperSnapshot snap, DepthMeta meta, GrayMap? mask, bool fromCache = false)
     {
         if (meta.OffReason is { } intrinsic || mask is null)
         {
@@ -331,7 +335,7 @@ internal sealed class DepthCoordinator : IDisposable
         _log.Info(Component,
             $"{Short(hash)}: profundidade ativa; vencedor {meta.Winner}, Cs={meta.SubjectConfidence:F3}, " +
             $"Cd={meta.DepthConfidence:F3}, cobertura {coverage:P1}, máscara {mask.Width}x{mask.Height}");
-        Publish(new DepthState { Status = DepthStatus.Active, Hash = hash, ImagePath = snap.Path, Fill = fill, Mask = mask });
+        Publish(new DepthState { Status = DepthStatus.Active, Hash = hash, ImagePath = snap.Path, Fill = fill, Mask = mask, FromCache = fromCache });
     }
 
     // ---------------- Inferência ----------------
