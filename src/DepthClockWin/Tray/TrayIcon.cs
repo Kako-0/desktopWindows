@@ -136,8 +136,12 @@ internal sealed class TrayIcon : IDisposable
 
             // Sem isso o menu não fecha ao clicar fora (KB135788).
             Win32.SetForegroundWindow(_host);
-            var command = Win32.TrackPopupMenuEx(
-                menu, Win32.TPM_RIGHTBUTTON | Win32.TPM_RETURNCMD | Win32.TPM_NONOTIFY | Win32.TPM_BOTTOMALIGN, x, y, _host, 0);
+            int command;
+            using (NativeWindow.EnterModalLoop()) // NF-07: o tempo com o menu aberto não é bloqueio
+            {
+                command = Win32.TrackPopupMenuEx(
+                    menu, Win32.TPM_RIGHTBUTTON | Win32.TPM_RETURNCMD | Win32.TPM_NONOTIFY | Win32.TPM_BOTTOMALIGN, x, y, _host, 0);
+            }
             Win32.PostMessage(_host, Win32.WM_NULL, 0, 0);
 
             if (command > 0 && command <= commands.Count && commands[command - 1] is { Enabled: true } chosen)

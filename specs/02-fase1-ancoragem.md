@@ -25,7 +25,7 @@
 * **F1-11** A janela DEVE ter só o tamanho da caixa do relógio (não a tela inteira).
 * **F1-12** DEVE desenhar a hora `HH:mm` (24 h) e a data por extenso no idioma do sistema, no layout de um preset padrão.
 * **F1-13** Tamanhos DEVEM ser definidos em DIPs e convertidos com o DPI do monitor alvo.
-* **F1-14** Nesta fase, a cor do texto é branca com sombra suave (cor automática vem na Fase 4).
+* **F1-14** Nesta fase, a cor do texto é branca com sombra suave (a escolha de cor veio na Fase 3, F3-33).
 
 ### Tempo
 

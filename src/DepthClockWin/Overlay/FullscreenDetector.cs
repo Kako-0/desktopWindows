@@ -5,8 +5,9 @@ using DepthClockWin.Native;
 namespace DepthClockWin.Overlay;
 
 /// <summary>
-/// F1-30/F1-33: diz se o desktop do monitor alvo está coberto. Bloqueio de sessão e monitor
-/// desligado chegam por mensagem e são guardados aqui; o resto é consultado na hora.
+/// F1-30/F1-33: diz se o desktop do monitor alvo está coberto. Bloqueio de sessão, sessão
+/// desconectada (troca rápida de usuário, NF-12) e monitor desligado chegam por mensagem e são
+/// guardados aqui; o resto é consultado na hora.
 /// </summary>
 internal sealed class FullscreenDetector
 {
@@ -16,10 +17,13 @@ internal sealed class FullscreenDetector
 
     public bool SessionLocked { get; set; }
 
+    /// <summary>NF-12: a sessão saiu do console (outro usuário entrou) ou da conexão remota.</summary>
+    public bool SessionDisconnected { get; set; }
+
     public bool DisplayOff { get; set; }
 
     /// <summary>Coberto só por eventos (não muda sem mensagem): não adianta consultar de novo.</summary>
-    public bool CoveredByEvent => SessionLocked || DisplayOff;
+    public bool CoveredByEvent => SessionLocked || SessionDisconnected || DisplayOff;
 
     /// <summary>Consulta o estado agora. <c>Why</c> descreve o que foi visto, para o log.</summary>
     public (bool Covered, string Why) Check(MonitorInfo monitor)
@@ -29,12 +33,12 @@ internal sealed class FullscreenDetector
         var isApp = fgClass is not null && !ShellClasses.Contains(fgClass);
         var onTarget = isApp && Win32.MonitorFromWindow(fg, Win32.MONITOR_DEFAULTTONULL) == monitor.Handle;
         var covered = DesktopCoverage.IsCovered(new CoverageInputs(
-            state, isApp ? fgRect : null, onTarget, monitor.Rect, SessionLocked, DisplayOff));
+            state, isApp ? fgRect : null, onTarget, monitor.Rect, SessionLocked || SessionDisconnected, DisplayOff));
 
         var why = $"notificação={state?.ToString() ?? "?"}, primeiro plano={fgClass ?? "nenhuma"}" +
             (fgRect is { } r ? $" [{r.X},{r.Y} {r.Width}x{r.Height}]" : "") +
             (onTarget ? " no monitor alvo" : "") +
-            (SessionLocked ? ", sessão bloqueada" : "") + (DisplayOff ? ", monitor desligado" : "");
+            (SessionLocked ? ", sessão bloqueada" : "") + (SessionDisconnected ? ", sessão desconectada" : "") + (DisplayOff ? ", monitor desligado" : "");
         return (covered, why);
     }
 

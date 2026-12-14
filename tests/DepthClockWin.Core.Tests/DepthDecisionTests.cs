@@ -30,7 +30,7 @@ public sealed class DepthDecisionTests
         Assert.Equal(expected, DepthDecision.EvaluatePlacement(coverage, minTimeOcclusion: null, T));
 
     [Fact]
-    public void SemPositionAdvisor_RegraDeLegibilidadeIgnorada() =>
+    public void SemBuscaDePosicao_RegraDeLegibilidadeIgnorada() =>
         Assert.Null(DepthDecision.EvaluatePlacement(0.3, minTimeOcclusion: null, T));
 
     [Fact]

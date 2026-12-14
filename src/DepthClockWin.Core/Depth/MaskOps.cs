@@ -1,4 +1,5 @@
 using DepthClockWin.Core.Clock;
+using DepthClockWin.Core.Threading;
 
 namespace DepthClockWin.Core.Depth;
 
@@ -90,7 +91,7 @@ public static class MaskOps
             fxs[x] = (float)(u - x0s[x]);
         }
 
-        Parallel.For(0, height, y =>
+        Parallel.For(0, height, BelowNormalTaskScheduler.Shared.ParallelOptions, y =>
         {
             var v = Math.Clamp(((y + 0.5) * sy) - 0.5, 0, src.Height - 1);
             var y0 = (int)v;
@@ -138,7 +139,7 @@ public static class MaskOps
 
     private static void BoxBlurRows(float[] src, float[] dst, int width, int height, int r)
     {
-        Parallel.For(0, height, y =>
+        Parallel.For(0, height, BelowNormalTaskScheduler.Shared.ParallelOptions, y =>
         {
             var row = y * width;
             double sum = 0;
@@ -158,7 +159,7 @@ public static class MaskOps
 
     private static void BoxBlurColumns(float[] src, float[] dst, int width, int height, int r)
     {
-        Parallel.For(0, width, x =>
+        Parallel.For(0, width, BelowNormalTaskScheduler.Shared.ParallelOptions, x =>
         {
             double sum = 0;
             for (var i = -r; i <= r; i++)

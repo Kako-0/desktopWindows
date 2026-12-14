@@ -6,7 +6,8 @@ namespace DepthClockWin.Depth;
 
 /// <summary>
 /// Execução dos dois modelos ONNX em CPU (F2-30, F2-35). Cada chamada cria a sessão, roda e descarta,
-/// para a memória voltar ao repouso depois da inferência.
+/// para a memória voltar ao repouso depois da inferência. As threads do ONNX Runtime ficam abaixo do
+/// normal (NF-08, <see cref="InferenceThreads"/>).
 /// </summary>
 internal static class OnnxModels
 {
@@ -29,8 +30,8 @@ internal static class OnnxModels
     /// Depth Anything V2 Small: entrada com o lado menor em 518 px e o maior arredondado para múltiplo
     /// de 14 (ou o tamanho fixo do modelo, se houver). Saída: profundidade relativa inversa (maior = mais perto).
     /// </summary>
-    public static FloatMap RunDepth(string modelPath, WallpaperImage image, CancellationToken ct, out long elapsedMs) =>
-        Run(modelPath, image, ct, out elapsedMs, (fixedW, fixedH) =>
+    public static FloatMap RunDepth(string modelPath, WallpaperImage image, CancellationToken ct, out long elapsedMs, out int workerThreads) =>
+        Run(modelPath, image, ct, out elapsedMs, out workerThreads, (fixedW, fixedH) =>
         {
             if (fixedW > 0 && fixedH > 0)
             {
@@ -46,8 +47,8 @@ internal static class OnnxModels
     /// Recorte de sujeito (RMBG-1.4 ou BiRefNet-lite), entrada 1024 × 1024. A normalização segue o modelo:
     /// BiRefNet (entrada <c>input_image</c>) usa média/desvio do ImageNet; RMBG-1.4 usa (x − 0.5) / 1.
     /// </summary>
-    public static FloatMap RunSubject(string modelPath, WallpaperImage image, CancellationToken ct, out long elapsedMs) =>
-        Run(modelPath, image, ct, out elapsedMs,
+    public static FloatMap RunSubject(string modelPath, WallpaperImage image, CancellationToken ct, out long elapsedMs, out int workerThreads) =>
+        Run(modelPath, image, ct, out elapsedMs, out workerThreads,
             (fixedW, fixedH) => (fixedW > 0 ? fixedW : SubjectSize, fixedH > 0 ? fixedH : SubjectSize),
             inputName => inputName == "input_image" ? (ImageNetMean, ImageNetStd) : (HalfMean, UnitStd));
 
@@ -56,6 +57,7 @@ internal static class OnnxModels
         WallpaperImage image,
         CancellationToken ct,
         out long elapsedMs,
+        out int workerThreads,
         Func<int, int, (int Width, int Height)> inputSize,
         Func<string, (float[] Mean, float[] Std)> normalization)
     {
@@ -73,7 +75,9 @@ internal static class OnnxModels
             // Deixa metade dos núcleos livre: a inferência roda com o desktop em uso (NF-08).
             IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
         };
+        var threadsBefore = InferenceThreads.Snapshot();
         using var session = new InferenceSession(modelPath, options);
+        workerThreads = InferenceThreads.LowerNew(threadsBefore); // NF-08: o pool nasce com a sessão
 
         var inputName = session.InputNames[0];
         var dims = session.InputMetadata[inputName].Dimensions; // [N, 3, H, W]; -1 = dinâmico

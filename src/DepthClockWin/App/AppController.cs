@@ -8,7 +8,7 @@ namespace DepthClockWin.App;
 
 /// <summary>
 /// Orquestrador (spec 01): reage a eventos dos componentes, decide o que recalcular e publica o
-/// <see cref="ClockFrameState"/>. Os componentes (overlay, bandeja, wallpaper, pipeline, sugestão)
+/// <see cref="ClockFrameState"/>. Os componentes (overlay, bandeja, wallpaper, pipeline)
 /// são conectados aqui conforme cada fase é implementada.
 /// </summary>
 public sealed class AppController

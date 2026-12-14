@@ -7,7 +7,7 @@ public static class ClockPlacement
     public const int MinMargin = 8;
 
     /// <summary>
-    /// F3-22: sem posição salva (e antes da sugestão da Fase 4), o relógio fica no canto superior
+    /// F3-22: sem posição salva, o relógio fica no canto superior
     /// esquerdo, a 5% da largura e da altura do monitor.
     /// </summary>
     public const double DefaultRelativeMargin = 0.05;

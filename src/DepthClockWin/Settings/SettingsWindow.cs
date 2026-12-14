@@ -131,7 +131,7 @@ internal sealed class SettingsWindow
             }
         };
         root.Children.Add(_colors);
-        root.Children.Add(Note("Antes da sugestão automática (Fase 4), \"Automática\" usa o texto claro."));
+        root.Children.Add(Note("Por enquanto, \"Automática\" usa o texto claro."));
 
         // Monitor (F3-40/F3-41).
         root.Children.Add(Header("Monitor"));

@@ -2,6 +2,15 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="DepthClockWin.app"/>
 
+  <!-- NF-41: roda sem privilégios de administrador (e sem a heurística de instalador do UAC). -->
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+
   <!-- F1-06: janelas filhas com WS_EX_LAYERED exigem declarar compatibilidade com Windows 8+. -->
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>

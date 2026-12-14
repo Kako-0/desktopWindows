@@ -12,13 +12,13 @@ Estas specs consolidam o [plan.md](../plan.md), as decisões do grill de 2026-12
 | [02-fase1-ancoragem.md](02-fase1-ancoragem.md) | Fase 1: relógio ancorado no desktop, render, bandeja, tela cheia |
 | [03-fase2-profundidade.md](03-fase2-profundidade.md) | Fase 2: wallpaper, cache, pipeline híbrido ONNX, confiança, desligamento automático |
 | [04-fase3-edicao.md](04-fase3-edicao.md) | Fase 3: Modo Edição, persistência por wallpaper, presets, monitor |
-| [05-fase4-sugestao.md](05-fase4-sugestao.md) | Fase 4: busca da melhor posição, alternativas, cor automática |
 | [06-nao-funcionais.md](06-nao-funcionais.md) | Desempenho, robustez, privacidade, logs, testes |
 
 ## Escopo da v1
 
 * Windows 11 **24H2 ou mais recente** (validado no build 26300 / 26H2).
 * Um relógio só, em um monitor escolhido pelo usuário (vários monitores suportados).
+* Posição escolhida pelo usuário no Modo Edição; wallpaper novo começa na posição padrão (F3-22).
 * Wallpaper **estático**, trocado manualmente, no modo de ajuste **Preencher (Fill)**.
 * Inferência em **CPU**, modelos embutidos na pasta do app.
 * Uso pessoal, distribuição como pasta portátil.
@@ -32,11 +32,12 @@ Estas specs consolidam o [plan.md](../plan.md), as decisões do grill de 2026-12
 * DirectML/GPU.
 * Segundos, clima, bateria e outros widgets.
 * Um relógio por monitor.
+* Sugestão automática de posição, alternativas no Modo Edição e cor do texto escolhida pelo contraste (a antiga Fase 4, removida das specs em 2026-12-11). Na v1, a cor "Automática" equivale a "Clara" (F3-33).
 * Tamanho da data independente do da hora (fica para o próximo MVP). Na v1 a data acompanha a escala do relógio só até 110% ([F3-05a](04-fase3-edicao.md)).
 
 ## Convenções
 
-* Requisitos são numerados por fase: `F1-xx`, `F2-xx`, `F3-xx`, `F4-xx`, `NF-xx`.
+* Requisitos são numerados por fase: `F1-xx`, `F2-xx`, `F3-xx`, `NF-xx`.
 * **DEVE** é obrigatório para a fase fechar; **PODE** é desejável e não bloqueia.
 * Cada fase lista **critérios de aceite** verificáveis. Uma fase só está pronta quando todos passam.
 * Valores marcados como *calibrável* são iniciais e serão ajustados com o conjunto de calibração (ver [03](03-fase2-profundidade.md#calibração)).

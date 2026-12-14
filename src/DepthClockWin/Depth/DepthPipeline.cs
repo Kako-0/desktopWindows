@@ -11,7 +11,8 @@ internal sealed record PipelineOutput(
     int ImageHeight,
     long DepthMs,
     long SubjectMs,
-    long TotalMs)
+    long TotalMs,
+    int WorkerThreads)
 {
     public DepthMeta ToMeta(string pipelineVersion) => new()
     {
@@ -63,13 +64,14 @@ internal sealed class DepthPipeline
         var total = Stopwatch.StartNew();
         using var image = WallpaperImage.Open(imagePath);
 
-        var depthRaw = OnnxModels.RunDepth(DepthModelPath, image, ct, out var depthMs);
-        var subjectRaw = OnnxModels.RunSubject(SubjectModelPath, image, ct, out var subjectMs);
+        var depthRaw = OnnxModels.RunDepth(DepthModelPath, image, ct, out var depthMs, out var depthThreads);
+        var subjectRaw = OnnxModels.RunSubject(SubjectModelPath, image, ct, out var subjectMs, out var subjectThreads);
         ct.ThrowIfCancellationRequested();
 
         var (maskWidth, maskHeight) = MaskOps.FitWithin(image.Width, image.Height);
         var analysis = DepthAnalysis.Analyze(subjectRaw, depthRaw, maskWidth, maskHeight, Thresholds);
-        return new PipelineOutput(analysis, image.Width, image.Height, depthMs, subjectMs, total.ElapsedMilliseconds);
+        return new PipelineOutput(analysis, image.Width, image.Height, depthMs, subjectMs, total.ElapsedMilliseconds,
+            Math.Max(depthThreads, subjectThreads));
     }
 
     private static string ModelId(string path)

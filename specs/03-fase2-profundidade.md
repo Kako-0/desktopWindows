@@ -61,7 +61,7 @@
   | `fit-mode-unsupported` | F2-04 | — |
   | `inference-failed` | F2-36 | — |
 
-  A regra `no-readable-position` só pode ser avaliada quando o `PositionAdvisor` existe (Fase 4). Antes disso, ela é ignorada.
+  A regra `no-readable-position` depende de uma busca de posições, que ficou fora da v1; por isso ela é ignorada.
 * **F2-41** Ao desligar (exceto `wallpaper-unreadable`), DEVE mostrar **um** toast por wallpaper (`depthNoticeShown`), com o motivo em português claro. Exemplo: "Profundidade desativada neste wallpaper: o recorte do primeiro plano não ficou confiável."
   * Implementado com o balão do ícone da bandeja (`Shell_NotifyIcon` + `NIF_INFO`), que no Windows 11 aparece como notificação e fica na Central de Notificações. Evita trazer o Windows App SDK só para isso; o `AppNotificationManager` pode substituí-lo quando a janela de configurações (WinUI 3) existir.
   * Uma entrada em `wallpapers` pode existir só para guardar `depthNoticeShown`; nesse caso `x`/`y` ficam ausentes e o relógio usa a posição padrão.

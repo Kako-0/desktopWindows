@@ -19,6 +19,8 @@ internal static class Calibration
 
     public static int Run(string folder, DepthPipeline pipeline, ILog log)
     {
+        Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; // NF-08, como no app
+
         if (!Directory.Exists(folder))
         {
             log.Error(Component, $"pasta não encontrada: {folder}");

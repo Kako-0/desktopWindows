@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime;
 using DepthClockWin.Core.Clock;
 using DepthClockWin.Core.Depth;
+using DepthClockWin.Core.Diagnostics;
 using DepthClockWin.Core.Logging;
 using DepthClockWin.Core.Settings;
 using DepthClockWin.Native;
@@ -150,39 +151,62 @@ internal sealed class DepthCoordinator : IDisposable
 
             while (_results.TryDequeue(out var result))
             {
-                Guard("resultado da inferência", () => HandleInferenceResult(result));
+                Guard("resultado da inferência", () => HandleInferenceResult(result), turnOff: true);
             }
 
             if (Interlocked.Exchange(ref _clearRequested, 0) == 1)
             {
-                Guard("limpeza do cache", ClearCache);
+                if (!Guard("limpeza do cache", ClearCache))
+                {
+                    Interlocked.Exchange(ref _clearDone, null)?.Invoke(0);
+                }
             }
 
             if (Interlocked.Exchange(ref _refreshRequested, 0) == 1)
             {
                 var force = Interlocked.Exchange(ref _forceRequested, 0) == 1;
                 var reason = Volatile.Read(ref _refreshReason);
-                Guard("verificação do wallpaper", () => Refresh(force, reason));
+                Guard("verificação do wallpaper", () => Refresh(force, reason), turnOff: true);
             }
 
             if (Interlocked.Exchange(ref _cutoutRequested, null) is { } key)
             {
-                Guard("recorte", () => BuildCutout(key));
+                Guard("recorte", () => BuildCutout(key), turnOff: true);
             }
         }
 
         CancelInflight();
     }
 
-    private void Guard(string what, Action action)
+    /// <summary>
+    /// NF-10: nenhuma exceção sai da thread de trabalho. Com <paramref name="turnOff"/>, um erro inesperado
+    /// desliga o efeito do wallpaper atual (o relógio continua, sem recorte) em vez de deixar o estado
+    /// preso em "processando" ou com um recorte que nunca chega.
+    /// </summary>
+    private bool Guard(string what, Action action, bool turnOff = false)
     {
         try
         {
             action();
+            return true;
         }
         catch (Exception ex)
         {
             _log.Error(Component, $"erro em {what}", ex);
+            if (turnOff)
+            {
+                try
+                {
+                    CancelInflight();
+                    PublishOff(_currentHash, _lastSnapshot?.Path, DepthOffReason.InferenceFailed, $"erro em {what}");
+                }
+                catch (Exception inner)
+                {
+                    _log.Error(Component, "erro ao desligar o efeito", inner);
+                }
+            }
+
+            return false;
         }
     }
 
@@ -374,8 +398,14 @@ internal sealed class DepthCoordinator : IDisposable
             }
 
             var a = output.Analysis;
+            if (output.TotalMs > ResourceLimits.Inference.TotalMilliseconds)
+            {
+                _log.Warn(Component, $"{Short(result.Hash)}: inferência levou {output.TotalMs} ms (meta NF-02: < {ResourceLimits.Inference.TotalSeconds:F0} s)");
+            }
+
             _log.Info(Component,
-                $"{Short(result.Hash)}: inferência em {output.TotalMs} ms (profundidade {output.DepthMs} ms, sujeito {output.SubjectMs} ms); " +
+                $"{Short(result.Hash)}: inferência em {output.TotalMs} ms (profundidade {output.DepthMs} ms, sujeito {output.SubjectMs} ms; " +
+                $"{output.WorkerThreads} threads do ONNX Runtime abaixo do normal); " +
                 $"Cs={a.Subject.Value:F3} (decisão {a.Subject.Decision:F3} × compacidade {a.Subject.Compactness:F3}), " +
                 $"Cd={a.Depth.Value:F3} (separação {a.Depth.Separation:F3} × nitidez {a.Depth.Sharpness:F3}); " +
                 $"vencedor {a.Winner}{(a.OffReason is { } r ? $"; {r.Code()}" : "")}");
@@ -397,6 +427,26 @@ internal sealed class DepthCoordinator : IDisposable
             // F2-35/NF-03: os buffers da inferência (centenas de MB no LOH) voltam ao sistema.
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            LogMemoryAfterInference(result.Hash);
+        }
+    }
+
+    /// <summary>NF-03/NF-04: memória depois da inferência (sessões descartadas) e pico do processo.</summary>
+    private void LogMemoryAfterInference(string hash)
+    {
+        using var process = Process.GetCurrentProcess();
+        var workingSet = process.WorkingSet64;
+        var peak = process.PeakWorkingSet64;
+        var text = $"{Short(hash)}: memória depois da inferência: working set {ResourceLimits.Megabytes(workingSet)}, " +
+            $"pico do processo {ResourceLimits.Megabytes(peak)}";
+        if (workingSet > ResourceLimits.IdleWorkingSetBytes || peak > ResourceLimits.PeakWorkingSetBytes)
+        {
+            _log.Warn(Component, $"{text} (metas: < {ResourceLimits.Megabytes(ResourceLimits.IdleWorkingSetBytes)} em repouso, " +
+                $"< {ResourceLimits.Megabytes(ResourceLimits.PeakWorkingSetBytes)} de pico)");
+        }
+        else
+        {
+            _log.Info(Component, text);
         }
     }
 

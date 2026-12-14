@@ -61,9 +61,9 @@ public static class DepthDecision
         winnerConfidence < thresholds.MinConfidence ? DepthOffReason.LowConfidence : null;
 
     /// <summary>
-    /// Regras que dependem do monitor (F2-40): cobertura e, quando a Fase 4 existir, legibilidade.
+    /// Regras que dependem do monitor (F2-40): cobertura e legibilidade.
     /// <paramref name="minTimeOcclusion"/> = menor oclusão da caixa da hora entre as posições candidatas;
-    /// <c>null</c> enquanto não há <c>PositionAdvisor</c> (regra ignorada).
+    /// <c>null</c> sem busca de posições (a v1 não tem: regra ignorada).
     /// </summary>
     public static DepthOffReason? EvaluatePlacement(double coverage, double? minTimeOcclusion, DepthThresholds thresholds)
     {

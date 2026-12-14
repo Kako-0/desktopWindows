@@ -50,7 +50,7 @@
 
 * **F3-20** Ao salvar, DEVE gravar posição (relativa ao monitor, 0..1) e escala na entrada do hash atual, com `source = "user"`.
 * **F3-21** Ao carregar um wallpaper que já tem entrada, DEVE usar a posição salva.
-* **F3-22** Wallpaper sem entrada: usa a sugestão (Fase 4) ou, antes dela existir, o canto superior esquerdo com margem de 5%.
+* **F3-22** Wallpaper sem entrada: o relógio fica no canto superior esquerdo, com margem de 5%.
   * A posição padrão da Fase 1 (centralizado, a 12% do topo) foi trocada por esta.
   * **Salvar** precisa do hash do wallpaper. Se o wallpaper não pôde ser lido (sem hash), o botão fica desativado e a barra explica por quê.
 
@@ -77,7 +77,7 @@
   No `stacked`, a caixa da hora (oclusão) cobre as duas linhas.
 * **F3-31** Os presets DEVEM usar só fontes que vêm com o Windows 11.
 * **F3-32** O preset é salvo por wallpaper (campo `presetId` da entrada do hash), como a posição e a escala. Wallpaper sem preset próprio usa o preset global (`presetId` da raiz), que só muda quando o wallpaper ainda não foi resolvido.
-* **F3-33** Cor do texto: **Automática** / **Clara** / **Escura**, global. Antes da Fase 4, "Automática" equivale a "Clara".
+* **F3-33** Cor do texto: **Automática** / **Clara** / **Escura**, global. Na v1, "Automática" equivale a "Clara" (a escolha pelo contraste ficou fora da v1).
   * Clara = texto branco com sombra escura; Escura = texto quase preto com sombra clara.
 
 ### Monitor

@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using DepthClockWin.App;
 using DepthClockWin.Core.Clock;
 using DepthClockWin.Core.Desktop;
+using DepthClockWin.Core.Diagnostics;
 using DepthClockWin.Core.Logging;
 using DepthClockWin.Core.Settings;
 using DepthClockWin.Depth;
@@ -39,7 +40,6 @@ internal sealed class DesktopClock : IDisposable
     /// <summary>Abre o Modo Edição como o item do menu (usado pelos testes de integração).</summary>
     public const uint WmAppOpenEditor = Win32.WM_APP + 4;
 
-    private static readonly TimeSpan RenderBudget = TimeSpan.FromMilliseconds(16); // NF-05
     private static DesktopClock? s_instance;
 
     private readonly AppController _controller;
@@ -51,6 +51,7 @@ internal sealed class DesktopClock : IDisposable
     private readonly AnchorRetryPolicy _retry = new();
     private readonly FullscreenDetector _detector = new();
     private readonly ConcurrentQueue<(string Title, string Text)> _notices = new();
+    private readonly ResourceMonitor _resources = new(Environment.ProcessorCount);
 
     private MessageWindow? _host;
     private ClockOverlayWindow? _overlay;
@@ -67,6 +68,7 @@ internal sealed class DesktopClock : IDisposable
     private bool _stopping;
     private bool _retryLogged;
     private bool _firstFramePresented;
+    private bool _firstCutoutPresented;
     private PixelRect? _placed;
     private Cutout? _lastCutout;
     private IReadOnlyList<DisplayMonitor>? _monitors;
@@ -110,15 +112,19 @@ internal sealed class DesktopClock : IDisposable
         }
 
         _renderer = new ClockRenderer();
-        _controller.FrameChanged += _ => PostToHost(WmAppFrame);
-        _controller.NotificationRequested += (title, text) =>
-        {
-            _notices.Enqueue((title, text));
-            PostToHost(WmAppNotice);
-        };
+        _controller.FrameChanged += OnFrameChanged;
+        _controller.NotificationRequested += OnNotificationRequested;
 
         BeginAnchoring("inicialização");
         ScheduleMinute();
+    }
+
+    private void OnFrameChanged(ClockFrameState frame) => PostToHost(WmAppFrame);
+
+    private void OnNotificationRequested(string title, string text)
+    {
+        _notices.Enqueue((title, text));
+        PostToHost(WmAppNotice);
     }
 
     /// <summary>Sai do app: destrói as janelas (F1-07) e encerra o loop de mensagens.</summary>
@@ -227,6 +233,7 @@ internal sealed class DesktopClock : IDisposable
                 CheckAnchor();
                 Redraw("minuto");
                 _controller.RefreshWallpaper("verificação periódica"); // F2-02: reserva, a cada 60 s
+                SampleResources();
                 break;
             case TimerWallpaperRecheck:
                 Win32.KillTimer(_host!.Handle, TimerWallpaperRecheck);
@@ -274,7 +281,24 @@ internal sealed class DesktopClock : IDisposable
 
     private void OnSessionChange(int reason)
     {
-        if (reason == Win32.WTS_SESSION_LOCK)
+        if (reason is Win32.WTS_CONSOLE_DISCONNECT or Win32.WTS_REMOTE_DISCONNECT)
+        {
+            // NF-12: troca rápida de usuário (ou fim da conexão remota). O desktop não está à vista.
+            _detector.SessionDisconnected = true;
+            _log.Info(Component, "sessão desconectada (troca de usuário ou conexão remota)");
+            _editor?.Cancel("sessão desconectada");
+        }
+        else if (reason is Win32.WTS_CONSOLE_CONNECT or Win32.WTS_REMOTE_CONNECT)
+        {
+            // De volta: monitores, DPI e o Explorer podem ter mudado enquanto a sessão estava fora.
+            _detector.SessionDisconnected = false;
+            _log.Info(Component, "sessão conectada de novo");
+            _monitors = null;
+            CheckAnchor();
+            _controller.RefreshWallpaper("sessão conectada");
+            Redraw("sessão conectada");
+        }
+        else if (reason == Win32.WTS_SESSION_LOCK)
         {
             _detector.SessionLocked = true;
             _log.Info(Component, "sessão bloqueada");
@@ -527,11 +551,27 @@ internal sealed class DesktopClock : IDisposable
             _stale = false;
             Win32.KillTimer(_host!.Handle, TimerStalePoll);
 
+            if (cutout is not null && !_firstCutoutPresented)
+            {
+                _firstCutoutPresented = true;
+                _log.Info(Component, $"efeito de profundidade visível {SinceProcessStart().TotalMilliseconds:F0} ms após o início do processo (NF-06)");
+            }
+
             // O primeiro quadro inclui a inicialização do Direct2D e das fontes; não entra no orçamento.
             if (!_firstFramePresented)
             {
                 _firstFramePresented = true;
-                _log.Info(Component, $"primeiro quadro em {watch.Elapsed.TotalMilliseconds:F0} ms");
+                var sinceStart = SinceProcessStart();
+                var text = $"primeiro quadro em {watch.Elapsed.TotalMilliseconds:F0} ms; relógio visível {sinceStart.TotalMilliseconds:F0} ms após o início do processo (NF-06)";
+                if (sinceStart > ResourceLimits.StartupToClock)
+                {
+                    _log.Warn(Component, text);
+                }
+                else
+                {
+                    _log.Info(Component, text);
+                }
+
                 return;
             }
 
@@ -543,7 +583,7 @@ internal sealed class DesktopClock : IDisposable
                 DumpLayers(layout, now, cutout);
             }
 
-            if (watch.Elapsed > RenderBudget && !cutoutChanged)
+            if (watch.Elapsed > ResourceLimits.MinuteRedraw && !cutoutChanged) // NF-05
             {
                 _log.Warn(Component, $"redesenho levou {watch.Elapsed.TotalMilliseconds:F1} ms ({reason})");
             }
@@ -611,6 +651,40 @@ internal sealed class DesktopClock : IDisposable
         });
     }
 
+    private static TimeSpan SinceProcessStart()
+    {
+        using var process = Process.GetCurrentProcess();
+        return DateTime.Now - process.StartTime;
+    }
+
+    /// <summary>
+    /// NF-01/NF-03: uma amostra por minuto (tempo de CPU e working set, leituras baratas); uma vez por
+    /// hora registra a média de CPU dos últimos 5 min. Fora do repouso (desktop coberto, inferência ou
+    /// Modo Edição) o relatório sai sem aviso, porque as metas só valem em repouso.
+    /// </summary>
+    private void SampleResources()
+    {
+        var report = _resources.Add(new ResourceSample(DateTime.Now, Environment.CpuUsage.TotalTime, Environment.WorkingSet));
+        if (report is null)
+        {
+            return;
+        }
+
+        using var process = Process.GetCurrentProcess();
+        var idle = !_stale && _editor is null && _controller.Frame.Depth.Status != DepthStatus.Processing;
+        var text = $"recursos: CPU {report.CpuPercent:F3}% (média de {report.Window.TotalMinutes:F0} min), " +
+            $"working set {ResourceLimits.Megabytes(report.WorkingSetBytes)}, pico {ResourceLimits.Megabytes(process.PeakWorkingSet64)}, " +
+            $"{process.Threads.Count} threads, {process.HandleCount} handles{(idle ? "" : " (fora do repouso)")}";
+        if (idle && report.OverIdleLimits)
+        {
+            _log.Warn(Component, $"{text}; acima da meta de repouso (CPU < {ResourceLimits.IdleCpuPercent}%, working set < {ResourceLimits.Megabytes(ResourceLimits.IdleWorkingSetBytes)})");
+        }
+        else
+        {
+            _log.Info(Component, text);
+        }
+    }
+
     // Estados como QUNS_BUSY não avisam quando acabam: enquanto o quadro estiver desatualizado, consulta
     // de novo a cada 2 s. Bloqueio e monitor desligado avisam por mensagem; nesses casos não consulta.
     private void ArmStalePoll()
@@ -669,7 +743,7 @@ internal sealed class DesktopClock : IDisposable
         return DisplayMonitors.ResolveTarget(_monitors, _controller.Frame.MonitorDevicePath);
     }
 
-    /// <summary>F3-33: antes da Fase 4, "Automática" equivale a "Clara".</summary>
+    /// <summary>F3-33: na v1, "Automática" equivale a "Clara".</summary>
     private static TextTone ToneOf(TextColorMode mode) => mode == TextColorMode.Dark ? TextTone.Dark : TextTone.Light;
 
     // ---------------- Modo Edição ----------------
@@ -797,6 +871,8 @@ internal sealed class DesktopClock : IDisposable
         }
 
         _stopping = true;
+        _controller.FrameChanged -= OnFrameChanged;
+        _controller.NotificationRequested -= OnNotificationRequested;
         _editor?.Cancel("saindo");
         if (_host is { Handle: not 0 } host)
         {

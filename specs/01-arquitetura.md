@@ -27,11 +27,11 @@
 │            │ estado imutável (ClockFrameState)                                    │
 │  ┌─────────┴──────────────────────────────────────────────────────────────┐       │
 │  │ AppController (orquestra; mantém o estado; despacha para as threads)   │       │
-│  └──▲──────────────▲──────────────────▲───────────────────▲───────────────┘       │
-│     │              │                  │                   │                       │
-│  WallpaperWatcher  DepthPipeline      PositionAdvisor     SettingsStore           │
-│  (eventos Win32)   (Task em background, (Task em background) (JSON em disco)      │
-│                    ONNX + MaskCache)                                              │
+│  └──▲──────────────▲──────────────────────────────────────▲───────────────┘       │
+│     │              │                                      │                       │
+│  WallpaperWatcher  DepthPipeline                        SettingsStore             │
+│  (eventos Win32)   (Task em background,                 (JSON em disco)           │
+│                     ONNX + MaskCache)                                             │
 └──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -47,7 +47,6 @@
 | `WallpaperWatcher` | Detecta troca de wallpaper, de modo de ajuste e de monitores. |
 | `DepthPipeline` | Gera máscara + confiança a partir de uma imagem; usa `MaskCache`. |
 | `MaskCache` | Lê/grava máscaras por hash. |
-| `PositionAdvisor` | Pontua posições candidatas e escolhe cor do texto. |
 | `SettingsStore` | Lê/grava `settings.json` de forma atômica. |
 | `AppController` | Junta tudo: reage a eventos, decide o que recalcular e publica o `ClockFrameState`. |
 
@@ -55,14 +54,14 @@
 
 1. Inicialização: carrega settings → ancora overlay → desenha o relógio **sem** efeito → em paralelo, resolve o wallpaper do monitor alvo.
 2. Wallpaper resolvido: calcula hash → `MaskCache` hit? usa : roda `DepthPipeline` em background.
-3. Máscara pronta (ou efeito desligado): se não houver posição salva para o hash, roda `PositionAdvisor` e aplica a melhor.
+3. Máscara pronta (ou efeito desligado): usa a posição salva para o hash ou, sem ela, a posição padrão (F3-22).
 4. Publica `ClockFrameState` → overlay redesenha.
 5. A cada minuto: `MinuteTicker` → se o desktop não estiver coberto, redesenha só o texto (o recorte fica em memória).
 
 ## Regras de thread
 
 * A thread do overlay **NUNCA** bloqueia por mais de 50 ms. Como a janela é filha de uma janela do Explorer, a fila de entrada dela fica ligada à do Explorer: travar o overlay pode travar o desktop.
-* Inferência, hash, leitura de imagem e sugestão rodam em `Task` de background e devolvem resultados por mensagem para a thread do overlay.
+* Inferência, hash e leitura de imagem rodam em background e devolvem resultados por mensagem para a thread do overlay.
 * O estado de render (`ClockFrameState`) é imutável e trocado por referência.
 
 ## Arquivos em disco
@@ -127,7 +126,7 @@ DepthClockWin/
 │   └── DepthClockWin.Core/            # lógica pura, sem Win32/ONNX: testável
 │       ├── Depth/                     # FillMapping, MaskConfidence (Otsu, Cs, Cd), DepthDecision (vencedor +
 │       │                              # regras de desligamento), DepthAnalysis, MaskOps, MaskCache, GrayPng
-│       ├── PositionScoring.cs
+│       ├── Diagnostics/               # ResourceLimits, ResourceMonitor, OverlayRecoveryPolicy (spec 06)
 │       ├── Clock/                     # ClockPreset(s), ClockLayout (caixas por preset e escala), ClockText,
 │       │                              # ClockPlacement, ClockEditSession (regras do Modo Edição)
 │       └── SettingsModel.cs
@@ -135,7 +134,10 @@ DepthClockWin/
 │   ├── DepthClockWin.Core.Tests/
 │   └── DepthClockWin.IntegrationTests/   # ancoragem real (derivado do AnchorSpike)
 ├── scripts/
-│   └── fetch-models.ps1               # baixa os .onnx para desenvolvimento (não versionados)
+│   ├── fetch-models.ps1               # baixa os .onnx para desenvolvimento (não versionados)
+│   ├── run-app.sh                     # compila e roda no Windows a partir do WSL
+│   ├── run-integration.sh             # testes de integração no Windows real (pressiona Win + D)
+│   └── publish.sh                     # pasta portátil em dist/DepthClockWin (NF-40)
 └── spikes/
     └── AnchorSpike/
 ```

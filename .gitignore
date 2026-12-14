@@ -10,3 +10,6 @@ models/
 
 # Conjunto de calibração (imagens do usuário)
 calibration/
+
+# Pasta portátil gerada por scripts/publish.sh
+dist/
